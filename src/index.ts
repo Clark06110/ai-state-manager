@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-// Load GITLAB_TOKEN/GH_TOKEN (and anything else) from the target project's own .env —
-// lets `ai-sm` run natively as a devDependency inside any repo without Docker's
-// env passthrough. No-op if there's no .env in the current working directory.
-try {
-  process.loadEnvFile();
-} catch {
-  /* no .env in cwd — fine, tokens can still come from the real environment or --input */
+// Load env files from the target project's own working directory — lets `ai-sm` run
+// natively as a devDependency inside any repo without Docker's env passthrough.
+// `.env-dev` is the convention for a local, gitignored GITLAB_TOKEN (a PAT): it's what
+// the /to-prd-issues skill uses (via `glab`) to create GitLab work items, and what
+// `develop`'s Merge Request flow uses. Both files are optional — no-op if absent.
+for (const file of ['.env', '.env-dev']) {
+  try {
+    process.loadEnvFile(file);
+  } catch {
+    /* not present — fine, tokens can still come from the real environment or --input */
+  }
 }
 
 import { program } from 'commander';

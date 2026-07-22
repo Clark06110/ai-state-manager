@@ -5,8 +5,7 @@ import { ensureSkillsActor } from '../actors/skillProvisionActor.js';
 import { interactiveClaudeActor } from '../actors/interactiveClaudeActor.js';
 import { humanActor } from '../actors/humanActor.js';
 import { createBranchActor, commitAndPushActor, getDiffActor, mergeIntoBranchActor } from '../actors/gitActor.js';
-import { createAndMergeMergeRequestActor } from '../actors/mergeRequestActor.js';
-import { gitlabSetupActor } from '../actors/gitlabSetupActor.js';
+import { createAndMergeMergeRequestActor, detectGitlabRemoteActor } from '../actors/mergeRequestActor.js';
 import { runTestSuiteActor } from '../actors/testRunnerActor.js';
 import { output } from '../cli/output.js';
 import { parseIssueFile, updateFrontmatterField, type IssueEntry } from './markdownArtifact.js';
@@ -20,8 +19,6 @@ export interface DevelopContext {
   prdBranch: string;
   baseBranch: string;
   workingDir: string;
-  remoteUrl: string;
-  gitlabToken: string;
   useMergeRequests: boolean;
   issues: IssueEntry[];
   currentIssueIndex: number;
@@ -72,13 +69,11 @@ export const developMachine = setup({
       prdBranch: string;
       workingDir?: string;
       baseBranch?: string;
-      remoteUrl?: string;
-      gitlabToken?: string;
     },
   },
   actors: {
     ensureSkillsActor,
-    gitlabSetupActor,
+    detectGitlabRemoteActor,
     loadIssuesActor: fromPromise<IssueEntry[], { issueDir: string }>(
       async ({ input }) => {
         const files = readdirSync(input.issueDir).filter((f) => f.endsWith('.md')).sort();
@@ -111,8 +106,6 @@ export const developMachine = setup({
     prdBranch: input.prdBranch,
     baseBranch: input.baseBranch ?? 'main',
     workingDir: input.workingDir ?? process.cwd(),
-    remoteUrl: input.remoteUrl ?? '',
-    gitlabToken: input.gitlabToken ?? '',
     useMergeRequests: false,
     issues: [],
     currentIssueIndex: 0,
@@ -130,38 +123,27 @@ export const developMachine = setup({
       invoke: {
         src: 'ensureSkillsActor',
         input: ({ context }) => ({ workingDir: context.workingDir }),
-        onDone: 'checkingGitlabConfig',
+        onDone: 'checkingGitlab',
         onError: failOnError<DevelopContext>(),
       },
-    },
-    checkingGitlabConfig: {
-      always: [
-        { guard: ({ context }) => context.remoteUrl !== '', target: 'checkingGitlab' },
-        { target: 'loadingIssues' },
-      ],
     },
     checkingGitlab: {
       meta: { color: '#4A90E2' },
       invoke: {
-        src: 'gitlabSetupActor',
-        input: ({ context }) => ({
-          remoteUrl: context.remoteUrl,
-          gitlabToken: context.gitlabToken || undefined,
-        }),
+        src: 'detectGitlabRemoteActor',
+        input: ({ context }) => ({ cwd: context.workingDir }),
         onDone: {
           target: 'loadingIssues',
-          actions: assign({
-            gitlabToken: ({ event }) => event.output.token,
-            remoteUrl: ({ event }) => event.output.remoteUrl,
-            useMergeRequests: () => true,
-          }),
+          actions: [
+            ({ event }) => {
+              if (!event.output) output.warn('No GitLab remote/token detected — falling back to direct git merges.');
+            },
+            assign({ useMergeRequests: ({ event }) => event.output }),
+          ],
         },
         onError: {
           target: 'loadingIssues',
-          actions: [
-            ({ event }) => output.warn(`GitLab setup failed (${String(event.error)}) — falling back to direct git merges.`),
-            assign({ useMergeRequests: () => false }),
-          ],
+          actions: assign({ useMergeRequests: () => false }),
         },
       },
     },
@@ -329,7 +311,6 @@ export const developMachine = setup({
             targetBranch: context.prdBranch,
             title: `Implement issue ${issue.id}: ${issue.title}`,
             description: `Implements ${issue.id} — ${issue.title}.`,
-            gitlabToken: context.gitlabToken || undefined,
           };
         },
         onDone: {
@@ -377,7 +358,6 @@ export const developMachine = setup({
           targetBranch: context.baseBranch,
           title: `Merge ${context.prdBranch} into ${context.baseBranch}`,
           description: 'All issues implemented and merged.',
-          gitlabToken: context.gitlabToken || undefined,
         }),
         onDone: 'done',
         onError: {

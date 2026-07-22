@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { fromPromise } from 'xstate';
 
 export interface CreateMergeRequestInput {
@@ -74,6 +74,24 @@ async function getMergeRequestStatus(input: MergeRequestStatusInput): Promise<Me
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/**
+ * Static check (no network call): does `cwd`'s `origin` remote look like GitLab, and is a
+ * token available? No preflight reachability/auth validation — if either turns out to be
+ * wrong, the actual `glab mr create`/`merge` call surfaces that error when it happens,
+ * rather than a separate retry loop up front.
+ */
+export const detectGitlabRemoteActor = fromPromise<boolean, { cwd: string }>(
+  async ({ input }) => {
+    try {
+      const remoteUrl = execSync('git remote get-url origin', { cwd: input.cwd, encoding: 'utf8' }).trim();
+      const looksLikeGitlab = /gitlab/i.test(remoteUrl) && !/github\.com/i.test(remoteUrl);
+      return looksLikeGitlab && Boolean(process.env.GITLAB_TOKEN);
+    } catch {
+      return false;
+    }
+  }
+);
 
 export const createMergeRequestActor = fromPromise<CreateMergeRequestResult, CreateMergeRequestInput>(
   ({ input }) => createMergeRequest(input)

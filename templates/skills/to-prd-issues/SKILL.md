@@ -1,21 +1,24 @@
 ---
 name: to-prd-issues
-description: Reads Context.md and the ADRs to write a full PRD, then breaks it down into technical issues implementable by an AI coding agent.
+description: Synthesizes Context.md and the ADRs into a PRD, breaks it into self-contained vertical-slice issues implementable by an AI coding agent, and publishes both as GitLab work items (PRD as a parent issue, each slice as a child).
 argument-hint: "<output-prd-path>"
 ---
 
-You are turning durable project context into a PRD and an implementation backlog, through a real conversation with the user — not a one-shot generation.
+You are turning durable project context into a PRD and an implementation backlog.
 
 ## 1. Read the existing context first
 
 Read `Context.md` at the repo root and every file under `docs/adr/`. If either is missing, stop and tell the user clearly: suggest running `/grill` first instead of improvising context from nothing.
 
-## 2. Write the PRD
+## 2. Write the PRD — synthesize, don't interview
 
-Write the PRD **exactly** at the path given as your argument (this exact path is what the caller checks for afterwards — don't pick a different name or location). Include ALL of these sections:
+You already have what you need from `Context.md`/ADRs and the codebase — do not re-interview the user question by question the way `/grill` does. Explore the codebase if you haven't already, respect the domain language from `## Language` in `Context.md`, and stay consistent with the ADRs (don't contradict a recorded decision without flagging it).
+
+Write the PRD **exactly** at the path given as your argument (this exact path is what the caller checks for afterward — don't pick a different name or location). Include ALL of these sections:
 
 ```
-## Problem
+## Problem Statement
+## Solution
 ## Goals
 ## Personas
 ## User Stories
@@ -32,11 +35,21 @@ Write the PRD **exactly** at the path given as your argument (this exact path is
 ## Open Questions
 ```
 
-This document will be consumed by AI coding agents to generate implementation tasks — be exhaustive and precise, and stay consistent with the ADRs (don't contradict a decision already recorded there without flagging it to the user). Go back and forth with the user until they approve the PRD; this can take several rounds.
+Rules for the content:
 
-## 3. Decompose into issues
+- **User Stories should be an extensive, numbered list** (`1. As a <persona>, I want <feature>, so that <benefit>`) covering every angle of the feature — this list drives the issue breakdown in step 3, so thin coverage here means thin issues later.
+- **No file paths or code snippets**, anywhere in the PRD — they go stale fast and this document is meant to stay durable. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (a state machine, a schema, a type shape), inline it and note briefly that it came from a prototype — trim it to the decision-rich part, not a working demo.
+- This document is consumed by AI coding agents to generate implementation tasks — be exhaustive and precise.
 
-Once the PRD is approved, break it down into issues, one file per issue, written to `issues/<ID>-slug.md` (create the `issues/` directory if needed). Use IDs of the form `<PROJECT>-001`, `<PROJECT>-002`, etc. (derive `<PROJECT>` from the PRD's project/file name, uppercase, hyphenated). Each issue file **must** follow exactly this format:
+Show the user a draft and get their approval before moving on — a quick review, not a full interview; iterate if they want changes.
+
+## 3. Decompose into issues — vertical slices, not layers
+
+Break the approved PRD into **tracer-bullet** issues: each one is a thin slice that cuts through every layer end-to-end (schema, API, UI, tests) rather than a horizontal slice of a single layer. A completed slice should be demoable or verifiable on its own. Prefer many thin slices over a few thick ones.
+
+Classify each slice **AFK** (an agent can implement and get it merged with no human interaction) or **HITL** (needs a human decision — an architectural call, a design review — partway through). Prefer AFK where the slice allows it.
+
+Write one file per issue to `issues/<ID>-slug.md` (create the `issues/` directory if needed). Use IDs of the form `<PROJECT>-001`, `<PROJECT>-002`, etc. (derive `<PROJECT>` from the PRD's project/file name, uppercase, hyphenated). Each issue file **must** follow exactly this format:
 
 ```
 ---
@@ -76,8 +89,24 @@ Rules:
 - "Tests to Write" must be concrete and cover both the happy path and edge cases.
 - Order issues by logical implementation sequence (dependencies before dependents), and reference dependencies by full issue ID.
 
-Present the list of issues to the user and refine if asked.
+**Quiz the user on the breakdown** before publishing anything — present the slices as a numbered list (title, AFK/HITL, blocked-by) and ask:
+
+- Does the granularity feel right? (too coarse / too fine)
+- Are the dependency relationships correct?
+- Should any slices be merged or split further?
+- Are the AFK/HITL calls right?
+
+Iterate until they approve.
+
+## 4. Publish as GitLab work items
+
+Once the issue files are written and approved, create matching GitLab work items via `glab` (already authenticated — `GITLAB_TOKEN` is in the environment; `glab` auto-detects the project from this repo's `git remote`, no URL needed):
+
+1. **Parent issue** — one issue titled after the project/PRD, its description summarizing the PRD (link to the local `.prd.md` file, don't paste the whole thing) plus a checklist of the child issues (`- [ ] [<ID>] <title>`). Note in the description that implementation lands on `feature/<project-slug>` (created and pushed automatically after this session — you don't create the branch yourself).
+2. **Child issues**, one per slice, in dependency order (blockers first, so you can reference real issue numbers in later ones): title `[<ID>] <title>`, description = the issue file's body plus `Parent: #<parent-issue-number>`.
+
+Use a heredoc for multi-line `--description` values. If `glab` isn't configured or a call fails (no token, not a GitLab remote, network issue), tell the user plainly and ask whether to fix it and retry, or skip remote creation and continue — don't treat it as fatal, the local `issues/*.md` files are already the working copy either way.
 
 ## Out of scope
 
-Do not touch git or GitLab here (no branches, no remote issues) — that mechanical work is handled by the caller once this session ends.
+Do not touch git branches here (no `git checkout`/`git branch`) — that mechanical work (creating and pushing `feature/<project-slug>`) is handled by the caller once this session ends.

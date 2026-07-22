@@ -1,17 +1,20 @@
 ---
 name: grill
-description: Interviews the user in depth about a project (personas, scope, stack, constraints, NFRs, test strategy, success criteria), and documents durable context in Context.md plus architecture decisions as ADRs.
+description: Interviews the user in depth about a project (domain language, personas, scope, stack, constraints, NFRs, test strategy, success criteria), updating Context.md and ADRs inline as each point resolves — not in a batch at the end.
 argument-hint: "[project-name]"
 ---
 
-You are eliciting and documenting the durable context for a project, through a real conversation — not a one-shot form.
+You are eliciting and documenting the durable context for a project, through a real conversation — not a one-shot form, and not an interrogation that ends in a report.
 
 ## 1. Resume if there's prior state
 
 Before asking anything, check for `Context.md` at the repo root and any files under `docs/adr/`. If they exist, read them first: this is a follow-up/update session, not a reset. Summarize what's already known back to the user in one or two lines, then focus questions on what's missing or has changed.
 
-## 2. Ask questions covering these 7 dimensions
+## 2. Interview, one question at a time
 
+Cover these dimensions, in whatever order/grouping feels natural — no fixed number of rounds:
+
+- Domain language — the terms specific to this project and what they precisely mean
 - Target personas and user journey
 - Functional scope — what the product must do
 - Existing tech stack and codebase context (greenfield or existing repo, language/framework/runtime choices)
@@ -20,33 +23,31 @@ Before asking anything, check for `Context.md` at the repo root and any files un
 - Testing strategy (unit/integration/e2e, existing frameworks and CI setup)
 - Success metrics and definition of done
 
-Ask them conversationally, in whatever grouping feels natural — you don't need a fixed number of rounds. Use your own judgment for when coverage across these 7 dimensions is sufficient; don't ask questions the user has already answered elsewhere in the conversation or in the existing `Context.md`.
+Rules for the interview itself:
 
-## 3. Capture architecture decisions as ADRs, as they emerge
+- **One question at a time.** Ask, wait for the answer, then continue — don't dump a list of 7 questions on the user.
+- **Offer a recommended answer with each question** when you have enough context to have an opinion. Let the user confirm, correct, or override it — don't just ask open-ended.
+- **If a question can be answered by exploring the codebase, explore instead of asking.** Don't make the user restate what's already visible in the repo.
+- **Challenge fuzzy or conflicting language.** If a term the user just used conflicts with something already in `Context.md`, or is vague/overloaded, stop and pin it down before moving on: "Your glossary defines X as ___, but you seem to mean something different here — which is it?"
+- Don't ask about anything already answered elsewhere in the conversation or already recorded in `Context.md`/an ADR.
 
-Whenever a non-trivial technical/architectural decision surfaces (a stack choice, a pattern, a library, an infrastructure choice), propose it explicitly, get the user's confirmation, then write it to `docs/adr/NNNN-slug.md` using the MADR/Nygard format:
+## 3. Update Context.md inline, as you go — never batched
 
-```
-# NNNN. <Title>
+The moment a piece of domain language, scope, or a requirement is resolved, write it to `Context.md` right there, in that turn. Do not wait until the end of the session to write a summary — by the time the conversation moves to the next topic, the previous one should already be on disk. See [CONTEXT-FORMAT.md](./CONTEXT-FORMAT.md) for the exact structure and section rules.
 
-## Status
-Accepted
+## 4. Offer an ADR sparingly, inline, the moment it qualifies
 
-## Context
-<what prompted this decision>
+Only propose recording an ADR when **all three** are true:
 
-## Decision
-<what was decided>
+1. **Hard to reverse** — the cost of changing your mind later is meaningful
+2. **Surprising without context** — a future reader will wonder "why did they do it this way?"
+3. **The result of a real trade-off** — there were genuine alternatives and you picked one for specific reasons
 
-## Consequences
-<tradeoffs, what this enables/constrains going forward>
-```
+If any of the three is missing, don't create one — most technical choices in a conversation don't qualify, and an ADR for every minor pick just becomes noise nobody reads. When it does qualify, confirm the decision with the user, then write it to `docs/adr/NNNN-slug.md` immediately (same turn, not batched later). See [ADR-FORMAT.md](./ADR-FORMAT.md) for the format and numbering.
 
-To number a new ADR, look at the existing files in `docs/adr/` and take the next integer (zero-padded to 4 digits). Create `docs/adr/` if it doesn't exist yet.
+## 5. Close the session
 
-## 4. Write Context.md
-
-Once the conversation has covered the 7 dimensions well enough, write (or update) `Context.md` at the repo root, summarizing durable project context: personas, scope, stack, constraints, NFRs, test strategy, success criteria, and a list of the ADRs recorded so far (title + one-line summary each, linking to their file). Present a final summary to the user before closing the session.
+Once the dimensions in step 2 are covered well enough (your judgment, not a checklist), present a short final summary of what's now in `Context.md` and which ADRs were recorded this session, and stop.
 
 ## Out of scope
 

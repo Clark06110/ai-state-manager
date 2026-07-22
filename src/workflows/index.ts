@@ -45,26 +45,22 @@ export const workflowRegistry: Partial<Record<string, WorkflowEntry>> = {
   },
   'to-prd-issues': {
     machine: toPrdIssuesMachine,
-    description: 'Write a PRD from Context.md/ADRs and decompose it into issues (via /to-prd-issues), then create + push a PRD branch and optionally create remote GitLab/GitHub issues.',
+    description: 'Write a PRD from Context.md/ADRs and decompose it into issues (via /to-prd-issues, which also publishes them as GitLab work items), then create + push a PRD branch.',
     next: 'develop',
     inputFields: [
       { key: 'projectName', prompt: 'Project name' },
       { key: 'workingDir', prompt: 'Working directory (your code repo)', default: '.' },
       { key: 'baseBranch', prompt: 'Base branch (PRD branch will be created off this)', default: 'main' },
-      { key: 'remoteUrl', prompt: 'GitLab/GitHub repo URL (leave empty to skip remote issues)', default: '' },
-      { key: 'gitlabToken', prompt: 'GitLab Personal Access Token (scope: api, leave empty to enter later)', default: '' },
     ],
   },
   'develop': {
     machine: developMachine,
-    description: 'Implement issues one by one via /tdd (red-green-refactor), review the diff, commit, and merge into the PRD branch (as a GitLab MR if configured, otherwise a direct git merge).',
+    description: 'Implement issues one by one via /tdd (red-green-refactor), review the diff, commit, and merge into the PRD branch (as a GitLab MR if a GitLab remote + GITLAB_TOKEN are detected, otherwise a direct git merge).',
     inputFields: [
       { key: 'issueDir', prompt: 'Issues directory', default: 'issues/' },
       { key: 'prdBranch', prompt: 'PRD branch to branch issues off of', default: 'main' },
       { key: 'workingDir', prompt: 'Working directory (your code repo)', default: '.' },
       { key: 'baseBranch', prompt: 'Base branch (for the final PRD merge, if GitLab is configured)', default: 'main' },
-      { key: 'remoteUrl', prompt: 'GitLab/GitHub repo URL (leave empty to skip Merge Requests)', default: '' },
-      { key: 'gitlabToken', prompt: 'GitLab Personal Access Token (scope: api, leave empty to skip)', default: '' },
     ],
   },
 };
@@ -82,8 +78,6 @@ export function deriveNextInput(fromWorkflow: string, context: unknown): Record<
       prdBranch: ctx.prdBranch,
       workingDir: ctx.workingDir,
       baseBranch: ctx.baseBranch,
-      remoteUrl: ctx.remoteUrl,
-      gitlabToken: ctx.gitlabToken,
     };
   }
   return {};

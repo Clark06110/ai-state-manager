@@ -2,6 +2,8 @@
 
 Dev workflows as **XState v5 state machines** that hand cognitive work to **Claude Code skills**, built around a GitLab Community Edition flow: vision → PRD/issues → TDD implementation, with real branches and Merge Requests.
 
+> This README (including the diagrams) is meant to track the actual code, not the code's intent when it was written. If you change a workflow's states, a skill's behavior, or the GitLab integration, update the matching section/diagram here in the same change — see `CLAUDE.md`.
+
 ```bash
 npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git
 npx ai-sm init   # scaffolds .claude/skills/{grill,to-prd-issues,tdd} into your repo
@@ -43,9 +45,11 @@ XState never sees what was said in the conversation — only the files left behi
 
 | Skill | Machine | Reads | Produces |
 |---|---|---|---|
-| **`/grill`** | `grill.machine.ts` | `Context.md`, `docs/adr/*.md` (if resuming) | `Context.md` (personas, scope, stack, constraints, NFRs, test strategy, success criteria) + one `docs/adr/NNNN-*.md` per architecture decision (MADR format) |
-| **`/to-prd-issues`** | `toPrdIssues.machine.ts` | `Context.md` + all ADRs | `<project>.prd.md` + one `issues/<ID>-*.md` per issue (id/title/status frontmatter, acceptance criteria, files to touch, tests to write) |
+| **`/grill`** | `grill.machine.ts` | `Context.md`, `docs/adr/*.md` (if resuming) | `Context.md` (domain language, personas, scope, stack, constraints, NFRs, test strategy, success criteria) + one `docs/adr/NNNN-*.md` per architecture decision — both written **inline as each point resolves**, not batched at the end |
+| **`/to-prd-issues`** | `toPrdIssues.machine.ts` | `Context.md` + all ADRs | `<project>.prd.md` + one `issues/<ID>-*.md` per vertical-slice issue (id/title/status frontmatter, acceptance criteria, files to touch, tests to write) as the local working copy, plus matching **GitLab work items** (PRD as a parent issue, slices as children) created directly by the skill via `glab` |
 | **`/tdd`** | `develop.machine.ts` (one invocation per issue) | one issue file | code + tests, via a strict **RED → GREEN → REFACTOR** cycle |
+
+The interview style, the ADR/Context conventions, and the vertical-slice issue breakdown are adapted from [Loulen/prompt-driven-software-factory](https://github.com/Loulen/prompt-driven-software-factory) — see `templates/skills/grill/ADR-FORMAT.md` and `CONTEXT-FORMAT.md` for the exact rules this project uses.
 
 ```mermaid
 flowchart LR
@@ -53,7 +57,7 @@ flowchart LR
         A["/grill"] --> A1["Context.md"] & A2["docs/adr/*.md"]
     end
     subgraph "to-prd-issues"
-        B["/to-prd-issues"] --> B1["*.prd.md"] & B2["issues/*.md"] & B3["prdBranch<br/>(feature/&lt;slug&gt;)"]
+        B["/to-prd-issues"] --> B1["*.prd.md"] & B2["issues/*.md"] & B3["GitLab work items<br/>(PRD=parent, slices=children)"]
     end
     subgraph "develop (per issue)"
         C["/tdd"] --> C1["code + tests"]
@@ -89,7 +93,7 @@ graph TD
     prdBranch -.->|final MR| main
 ```
 
-If `remoteUrl`/a GitLab token are configured, every merge above is a real **Merge Request**, opened via `glab mr create` and auto-merged via `glab mr merge --auto-merge` (which waits on CI if a pipeline is running). Without GitLab configured, `ai-sm` falls back to a plain local `git merge --no-ff` + push — same branch topology, no MR.
+If the repo's `git remote` looks like GitLab and a `GITLAB_TOKEN` is set (see [Running it](#running-it)), every merge above is a real **Merge Request**, opened via `glab mr create` and auto-merged via `glab mr merge --auto-merge` (which waits on CI if a pipeline is running) — no repo URL to configure, `glab` reads it straight from `git remote -v`. Otherwise `ai-sm` falls back to a plain local `git merge --no-ff` + push — same branch topology, no MR.
 
 ## Inside `develop`: the TDD loop
 
@@ -98,9 +102,7 @@ This is the most involved machine — one issue at a time, with a real red/green
 ```mermaid
 stateDiagram-v2
     [*] --> ensuringSkills
-    ensuringSkills --> checkingGitlabConfig
-    checkingGitlabConfig --> checkingGitlab: remoteUrl set
-    checkingGitlabConfig --> loadingIssues: no remote
+    ensuringSkills --> checkingGitlab: static check, no network call
     checkingGitlab --> loadingIssues
     loadingIssues --> checkingNextIssue
 
@@ -141,7 +143,7 @@ Every state transition is persisted (`~/.ai-state-manager/runs/<runId>/snapshot.
 
 ## Running it
 
-**As a devDependency (recommended, no Docker):** requires `claude`, `git`, and `glab`/`gh` installed and configured on your machine. Run `ai-sm` from inside the target repo — `workingDir` defaults to `process.cwd()`, so it edits that repo directly. Drop a `.env` with `GITLAB_TOKEN=...` at the repo root and it's picked up automatically at startup (`process.loadEnvFile()`, no dependency needed).
+**As a devDependency (recommended, no Docker):** requires `claude`, `git`, and `glab` installed and configured on your machine. Run `ai-sm` from inside the target repo — `workingDir` defaults to `process.cwd()`, so it edits that repo directly. Drop a `.env-dev` (gitignored, see `.env-dev.example`) with `GITLAB_TOKEN=...` at the repo root and it's picked up automatically at startup (`process.loadEnvFile()`, no dependency needed) — no repo URL to configure, `glab` reads the project straight from `git remote -v`.
 
 **Via Docker** (reproducible environment, useful for CI or machines without the CLIs above):
 

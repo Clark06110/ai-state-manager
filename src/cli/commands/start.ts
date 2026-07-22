@@ -14,22 +14,6 @@ async function askLine(prompt: string): Promise<string> {
   }
 }
 
-/** Prompts for the workflow-specific input fields that can't be inferred from the previous run's context. */
-async function fillMissingInput(workflowName: string, derived: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (workflowName === 'to-prd-issues') {
-    const baseBranch = await askLine('Base branch (PRD branch will be created off this) [main]: ');
-    const remoteUrl = await askLine('GitLab/GitHub repo URL (leave empty to skip remote issues): ');
-    const gitlabToken = await askLine('GitLab Personal Access Token (scope: api, leave empty to enter later): ');
-    return {
-      ...derived,
-      baseBranch: baseBranch.trim() || 'main',
-      remoteUrl: remoteUrl.trim(),
-      gitlabToken: gitlabToken.trim(),
-    };
-  }
-  return derived;
-}
-
 export async function startCommand(
   workflowName: string,
   options: { input: string; inspect?: string | boolean }
@@ -70,8 +54,7 @@ export async function startCommand(
     const answer = await askLine(`\nChain into the next workflow "${entry.next}"? [Y/n] `);
     if (answer.trim().toLowerCase().startsWith('n')) break;
 
-    const derived = deriveNextInput(currentName, snapshot?.context);
-    currentInput = await fillMissingInput(entry.next, derived);
+    currentInput = deriveNextInput(currentName, snapshot?.context);
     currentName = entry.next;
   }
 }

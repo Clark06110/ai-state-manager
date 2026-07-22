@@ -5,8 +5,6 @@ import { ensureSkillsActor } from '../actors/skillProvisionActor.js';
 import { interactiveClaudeActor } from '../actors/interactiveClaudeActor.js';
 import { humanActor } from '../actors/humanActor.js';
 import { createBranchActor, pushBranchActor } from '../actors/gitActor.js';
-import { createRemoteIssuesActor, type CreatedRemoteIssue, type CreateRemoteIssuesResult } from '../actors/remoteIssueActor.js';
-import { gitlabSetupActor } from '../actors/gitlabSetupActor.js';
 import { output } from '../cli/output.js';
 import { parseIssueFile, type IssueEntry } from './markdownArtifact.js';
 import { slugify } from './utils.js';
@@ -22,12 +20,6 @@ export interface ToPrdIssuesContext {
   baseBranch: string;
   prdBranch: string;
   issueFiles: IssueEntry[];
-  remoteUrl: string;
-  gitlabToken: string;
-  remoteRetryCount: number;
-  remoteError: string;
-  createdIssues: CreatedRemoteIssue[];
-  parentIssueUrl: string;
   error: string | null;
 }
 
@@ -42,8 +34,6 @@ export const toPrdIssuesMachine = setup({
       projectName: string;
       workingDir?: string;
       baseBranch?: string;
-      remoteUrl?: string;
-      gitlabToken?: string;
     },
   },
   actors: {
@@ -63,8 +53,6 @@ export const toPrdIssuesMachine = setup({
     createBranchActor,
     pushBranchActor,
     humanActor,
-    gitlabSetupActor,
-    createRemoteIssuesActor,
   },
 }).createMachine({
   id: 'toPrdIssues',
@@ -82,12 +70,6 @@ export const toPrdIssuesMachine = setup({
       baseBranch: input.baseBranch ?? 'main',
       prdBranch: `feature/${projectSlug}`,
       issueFiles: [],
-      remoteUrl: input.remoteUrl ?? '',
-      gitlabToken: input.gitlabToken ?? '',
-      remoteRetryCount: 0,
-      remoteError: '',
-      createdIssues: [],
-      parentIssueUrl: '',
       error: null,
     };
   },
@@ -161,112 +143,12 @@ export const toPrdIssuesMachine = setup({
     },
     pushingPrdBranch: {
       meta: { color: '#4A90E2' },
+      entry: ({ context }) => output.success(`PRD: ${context.prdPath} — ${context.issueFiles.length} issue(s) in ${context.outputDir} — branch: ${context.prdBranch}`),
       invoke: {
         src: 'pushBranchActor',
         input: ({ context }) => ({ branchName: context.prdBranch, cwd: context.workingDir }),
-        onDone: [
-          { guard: ({ context }) => context.remoteUrl !== '', target: 'checkingGitlab' },
-          { target: 'awaitingRemoteChoice' },
-        ],
+        onDone: 'done',
         onError: failOnError<ToPrdIssuesContext>(),
-      },
-    },
-    awaitingRemoteChoice: {
-      meta: { color: '#FFA500' },
-      invoke: {
-        src: 'humanActor',
-        input: ({ context }) => ({
-          prompt: `PRD written to ${context.prdPath}, issues written to ${context.outputDir}, branch "${context.prdBranch}" created and pushed.\n\nAlso create issues on a remote repo (GitHub or GitLab)? Paste the repo URL (e.g. https://gitlab.example.com/group/project), or leave empty to skip.`,
-          multiline: false,
-        }),
-        onDone: [
-          { guard: ({ event }) => event.output.trim() === '', target: 'done' },
-          {
-            target: 'checkingGitlab',
-            actions: assign({ remoteUrl: ({ event }) => event.output.trim() }),
-          },
-        ],
-      },
-    },
-    checkingGitlab: {
-      meta: { color: '#4A90E2' },
-      entry: ({ context }) => output.info(`Connecting to GitLab: ${context.remoteUrl}`),
-      invoke: {
-        src: 'gitlabSetupActor',
-        input: ({ context }) => ({
-          remoteUrl: context.remoteUrl,
-          gitlabToken: context.gitlabToken || undefined,
-        }),
-        onDone: {
-          target: 'creatingRemoteIssues',
-          actions: assign({
-            gitlabToken: ({ event }) => event.output.token,
-            remoteUrl: ({ event }) => event.output.remoteUrl,
-          }),
-        },
-        onError: {
-          target: 'done',
-          actions: ({ event }) => output.warn(`GitLab setup failed (${String(event.error)}) — PRD/issues written locally only.`),
-        },
-      },
-    },
-    creatingRemoteIssues: {
-      meta: { color: '#4A90E2' },
-      entry: ({ context }) => output.info(`Creating ${context.issueFiles.length} issues on remote...`),
-      invoke: {
-        src: 'createRemoteIssuesActor',
-        input: ({ context }) => ({
-          remoteUrl: context.remoteUrl,
-          projectName: context.projectName,
-          baseBranch: context.baseBranch,
-          prdBranch: context.prdBranch,
-          issues: context.issueFiles.map((i) => ({ id: i.id, title: i.title, content: i.content })),
-          gitlabToken: context.gitlabToken || undefined,
-        }),
-        onDone: {
-          target: 'done',
-          actions: [
-            ({ event }) => {
-              const r = event.output as CreateRemoteIssuesResult;
-              output.success(`Created ${r.issues.length} issues — parent: ${r.parentIssueUrl}`);
-            },
-            assign({
-              createdIssues: ({ event }) => (event.output as CreateRemoteIssuesResult).issues,
-              parentIssueUrl: ({ event }) => (event.output as CreateRemoteIssuesResult).parentIssueUrl,
-            }),
-          ],
-        },
-        onError: {
-          target: 'awaitingTokenInput',
-          actions: assign({ remoteError: ({ event }) => String(event.error) }),
-        },
-      },
-    },
-    awaitingTokenInput: {
-      meta: { color: '#FFA500' },
-      invoke: {
-        src: 'humanActor',
-        input: ({ context }) => ({
-          prompt: [
-            `Remote issue creation failed (attempt ${context.remoteRetryCount + 1}):`,
-            context.remoteError,
-            '',
-            'Options:',
-            '  • Enter your GitLab Personal Access Token (scope: api) to retry',
-            '  • Leave empty and press Enter to skip remote creation',
-          ].join('\n'),
-          multiline: false,
-        }),
-        onDone: [
-          { guard: ({ event }) => event.output.trim() === '', target: 'done' },
-          {
-            target: 'creatingRemoteIssues',
-            actions: assign({
-              gitlabToken: ({ event }) => event.output.trim(),
-              remoteRetryCount: ({ context }) => context.remoteRetryCount + 1,
-            }),
-          },
-        ],
       },
     },
     done: { type: 'final' },

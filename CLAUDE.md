@@ -12,6 +12,8 @@ npm run typecheck  # type-check only, no emit
 
 No test suite. Run `npm run typecheck` after changes.
 
+**Keep `README.md` in sync, in the same change.** It's the public-facing description of the architecture (skills, XState machines, branch model, Mermaid diagrams) — whenever a change alters workflow states, skill behavior, GitLab integration, or CLI commands, update the corresponding README section/diagram as part of that same change, not as a follow-up. If a diagram's state names or flow no longer match the code, fix the diagram. Validate any modified Mermaid diagram (e.g. via the Mermaid Chart MCP tool if available) before considering the change done.
+
 ### Using it in another repo (devDependency, no Docker)
 
 Published as a public package (Apache-2.0, github.com/Clark06110/ai-state-manager). In any target repo:
@@ -22,9 +24,9 @@ npx ai-sm init   # scaffolds .claude/skills/{grill,to-prd-issues,tdd}
 npx ai-sm run
 ```
 
-Run from the target repo's root — `workingDir` defaults to `process.cwd()`, so `develop`'s `/tdd` sessions edit that repo's files directly, no bind-mounted volume involved. `ai-sm` loads a `.env` at the current working directory on startup (`process.loadEnvFile()`, Node ≥20.6, no dependency) — put `GITLAB_TOKEN`/`GH_TOKEN` in the target repo's own `.env` and the `to-prd-issues`/`develop` workflows pick them up automatically (existing fallback in `gitlabSetupActor.ts`), no need to re-enter them at each prompt.
+Run from the target repo's root — `workingDir` defaults to `process.cwd()`, so `develop`'s `/tdd` sessions edit that repo's files directly, no bind-mounted volume involved. `ai-sm` loads `.env` then `.env-dev` from the current working directory on startup (`process.loadEnvFile()`, Node ≥20.6, no dependency). Put a GitLab PAT as `GITLAB_TOKEN` in the target repo's own `.env-dev` (gitignored, see `.env-dev.example`) — inherited by every subprocess (the interactive skill session, `glab`, `git`), so nothing needs to be re-entered at a prompt. There's no `remoteUrl` field anywhere: `glab` auto-detects the project from `git remote -v`.
 
-This requires `claude`, `git`, and `glab`/`gh` installed and configured on the machine running it — Docker (below) remains the reproducible alternative when that's not the case (e.g. CI).
+This requires `claude`, `git`, and `glab` installed and configured on the machine running it — Docker (below) remains the reproducible alternative when that's not the case (e.g. CI).
 
 ### Docker
 
@@ -48,7 +50,7 @@ docker compose run --rm -v /my/project:/workspace -it ai-sm run
 
 Output locations per workflow:
 - `grill` → `/workspace/Context.md`, `/workspace/docs/adr/*.md`
-- `to-prd-issues` → `/workspace/<projectSlug>.prd.md`, `/workspace/issues/*.md`, plus a pushed `prdBranch`
+- `to-prd-issues` → `/workspace/<projectSlug>.prd.md`, `/workspace/issues/*.md`, a pushed `prdBranch`, and matching GitLab work items (if a GitLab remote is configured)
 - `develop` → code files in `workingDir` (defaults to `/workspace`)
 - `code-review` → `/workspace/code-review-report.md`
 
@@ -62,11 +64,13 @@ The conversational steps run as **interactive Claude Code sessions** (`interacti
 
 | Workflow | Skill invoked | Produces |
 |---|---|---|
-| `grill.machine.ts` | `/grill` | `Context.md` + `docs/adr/*.md` (durable project context + architecture decisions) |
-| `toPrdIssues.machine.ts` | `/to-prd-issues` | `<project>.prd.md` + `issues/*.md`, plus a `prdBranch` (`feature/<slug>`) created and pushed via real git, and optionally GitLab/GitHub issues (via `glab`/`gh`) |
-| `develop.machine.ts` | `/tdd` per issue | Implements each issue via a red-green-refactor cycle, verified by actually re-running the test suite (`testRunnerActor.ts`), then merges into `prdBranch` — as a GitLab Merge Request with auto-merge if GitLab is configured (`mergeRequestActor.ts`), otherwise a direct `git merge --no-ff` (`gitActor.ts`) |
+| `grill.machine.ts` | `/grill` | `Context.md` + `docs/adr/*.md`, updated **inline as the conversation progresses** (never batched) — see `templates/skills/grill/{CONTEXT-FORMAT,ADR-FORMAT}.md` |
+| `toPrdIssues.machine.ts` | `/to-prd-issues` | `<project>.prd.md` + `issues/*.md` (vertical-slice issues) as the local working copy, plus matching **GitLab work items** (PRD = parent issue, issues = children) created by the skill itself via `glab` — XState only creates + pushes the `prdBranch` (`feature/<slug>`) afterward |
+| `develop.machine.ts` | `/tdd` per issue | Implements each issue via a red-green-refactor cycle, verified by actually re-running the test suite (`testRunnerActor.ts`), then merges into `prdBranch` — as a GitLab Merge Request with auto-merge if a GitLab remote + `GITLAB_TOKEN` are detected (`mergeRequestActor.ts`), otherwise a direct `git merge --no-ff` (`gitActor.ts`) |
 
-Once every issue is merged, `develop` opens a final MR from `prdBranch` into `baseBranch` (GitLab-configured runs only). `codeReview.machine.ts` is a separate, unrelated workflow (analyze → suggest fixes → report).
+Once every issue is merged, `develop` opens a final MR from `prdBranch` into `baseBranch` (only when a GitLab remote was detected). `codeReview.machine.ts` is a separate, unrelated workflow (analyze → suggest fixes → report).
+
+The three skills' content (interview style, ADR/Context conventions, vertical-slice issue breakdown) is adapted from [Loulen/prompt-driven-software-factory](https://github.com/Loulen/prompt-driven-software-factory) — worth reading directly for the reasoning behind those conventions.
 
 ### Data flow
 
@@ -87,9 +91,8 @@ ai-sm start <workflow> --input '{"key":"val"}'
 | `src/actors/interactiveClaudeActor.ts` | `spawnClaudeInteractive({prompt, cwd})` — hands the terminal to `claude` (stdio inherited) to run a skill conversationally; never rejects on non-zero exit, only on a failed spawn |
 | `src/actors/claudeBinary.ts` | Shared `CLAUDE_BIN` resolution, used by both claude actors |
 | `src/actors/humanActor.ts` | `humanActor` — reads stdin from user, returns `Promise<string>` |
-| `src/actors/gitActor.ts` | `createBranchActor`, `pushBranchActor`, `commitAndPushActor`, `getDiffActor`, `mergeIntoBranchActor` (fallback merge path when GitLab isn't configured) |
-| `src/actors/mergeRequestActor.ts` | `createMergeRequestActor`, `mergeRequestStatusActor`, `createAndMergeMergeRequestActor` — GitLab MRs via `glab mr create`/`glab mr merge --auto-merge`, with polling |
-| `src/actors/remoteIssueActor.ts` | `createRemoteIssuesActor` — creates issues on an already-pushed `prdBranch` via `glab api` (GitLab) or `gh issue create` (GitHub); never creates branches itself |
+| `src/actors/gitActor.ts` | `createBranchActor`, `pushBranchActor`, `commitAndPushActor`, `getDiffActor`, `mergeIntoBranchActor` (fallback merge path when GitLab isn't detected) |
+| `src/actors/mergeRequestActor.ts` | `detectGitlabRemoteActor` (static check: does `git remote` look like GitLab and is `GITLAB_TOKEN` set — no network preflight), `createMergeRequestActor`, `mergeRequestStatusActor`, `createAndMergeMergeRequestActor` — GitLab MRs via `glab mr create`/`glab mr merge --auto-merge`, with polling |
 | `src/actors/testRunnerActor.ts` | `runTestSuiteActor` — detects and actually re-runs the test suite (`npm test`/`pytest`/`go test`), independent of the `/tdd` session's own report |
 | `src/actors/skillProvisionActor.ts` | `provisionSkills(workingDir)` / `ensureSkillsActor` — idempotently copies `templates/skills/*` into `.claude/skills/` |
 | `src/workflows/markdownArtifact.ts` | Shared issue frontmatter parser (`parseIssueFile`/`parseIssueBlocks`), `updateFrontmatterField`, `extractProjectCode`/`extractProjectSlug` |

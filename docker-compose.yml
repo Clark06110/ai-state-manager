@@ -10,9 +10,10 @@ services:
       # TODO(temporary): corporate proxy TLS inspection — see Dockerfile note. Replace with
       # NODE_EXTRA_CA_CERTS pointing at the Ippon root CA once available.
       - NODE_TLS_REJECT_UNAUTHORIZED=0
-      # For `to-prd-issues`'s remote issue creation and `develop`'s Merge Requests (gh/glab) —
-      # set in a local .env file (git-ignored), never commit real tokens. See .env.example.
-      - GH_TOKEN=${GH_TOKEN:-}
+      # For `to-prd-issues`'s GitLab work items (created by the skill itself via `glab`) and
+      # `develop`'s Merge Requests — set in a local .env-dev, never commit real tokens.
+      # See .env-dev.example. (A .env-dev inside the bind-mounted /workspace repo itself
+      # also works — ai-sm loads it directly, no rebuild needed to pick up a new token.)
       - GITLAB_TOKEN=${GITLAB_TOKEN:-}
     volumes:
       - claude-auth:/root/.claude
