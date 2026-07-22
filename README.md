@@ -168,12 +168,21 @@ Every state transition is persisted (`~/.ai-state-manager/runs/<runId>/snapshot.
 
 ## Running it
 
-Two environments, same `ai-sm` underneath — pick based on what's already on the machine running it.
+### Prerequisites
 
-| Environment | When to use | Requires on the host | One-time setup |
-|---|---|---|---|
-| **devDependency / `npx`** (recommended) | `claude`, `git`, `glab` already installed and configured locally | `claude`, `git`, `glab` on PATH; `claude` already authenticated (`claude auth login`, outside this tool) | `npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git` (optional — `npx github:Clark06110/ai-state-manager <command>` works even without installing it) |
-| **Docker** | Those CLIs aren't installed/configured, or you want a reproducible environment (e.g. CI) | Just Docker | `docker compose build`, then `docker compose run --rm -it login` (one-time OAuth for `claude`, persisted in a volume) |
+| Requirement | Why | Mandatory? |
+|---|---|---|
+| **Node.js ≥ 20.6** (devDependency/`npx` path only — bundled inside the image for Docker) | runs `ai-sm` itself, regardless of the target project's own language | Yes |
+| **`git`**, and the target directory is **already a git repo with an `origin` remote** | every workflow branches/commits/pushes against it (`gitActor.ts`) | Yes |
+| **`claude`** installed and authenticated (`claude auth login`) | every `/grill`, `/to-prd-issues`, `/tdd` session | Yes |
+| **`glab`** installed and authenticated, + `GITLAB_TOKEN` (e.g. via `.env-dev`) | GitLab work items (`/to-prd-issues`) and Merge Requests (`develop`) | No — omit either and `ai-sm` falls back to local-only issues + direct `git merge --no-ff`, no GitLab calls at all |
+
+### Two environments, same `ai-sm` underneath
+
+| Environment | When to use | One-time setup |
+|---|---|---|
+| **devDependency / `npx`** (recommended) | `claude`/`git`/`glab` already installed and configured locally | `npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git` (optional — `npx github:Clark06110/ai-state-manager <command>` works even without installing it) |
+| **Docker** | Those CLIs aren't installed/configured, or you want a reproducible environment (e.g. CI) — bundles `claude`/`git`/`glab`, no Node needed on the host | `docker compose build`, then `docker compose run --rm -it login` (one-time OAuth for `claude`, persisted in a volume) |
 
 Either way, run it **from inside the target repo** (devDependency: literally `cd` there; Docker: bind-mount it as `/workspace`) — `workingDir` defaults to `process.cwd()`/`/workspace`, so `develop`'s `/tdd` sessions edit that repo's files directly. Drop a `.env-dev` (gitignored, see `.env-dev.example`) with `GITLAB_TOKEN=...` at the repo root and it's picked up automatically at startup (`process.loadEnvFile()`, no dependency needed) — no repo URL to configure, `glab` reads the project straight from `git remote -v`.
 
