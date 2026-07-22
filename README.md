@@ -97,7 +97,7 @@ If the repo's `git remote` looks like GitLab and a `GITLAB_TOKEN` is set (see [R
 
 ## Inside `develop`: the TDD loop
 
-This is the most involved machine — one issue at a time, with a real red/green check (the test suite is actually re-run, independently of what the `/tdd` session claims):
+This is the most involved machine — one issue at a time, with a real red/green check (the test suite is actually re-run, independently of what the `/tdd` session claims). The test command is auto-detected from the repo — see the [supported project types](#supported-project-types) below.
 
 ```mermaid
 stateDiagram-v2
@@ -112,7 +112,7 @@ stateDiagram-v2
 
     creatingBranch --> runningTdd: branch off prdBranch
     runningTdd --> gettingDiff: "/tdd <issue file>" session ends
-    gettingDiff --> verifyingGreen: real `npm test`/`pytest`/`go test`
+    gettingDiff --> verifyingGreen: real test command, auto-detected
     verifyingGreen --> runningTdd: red, attempts < 3
     verifyingGreen --> awaitingDiffReview: green, or 3 attempts reached
 
@@ -127,33 +127,57 @@ stateDiagram-v2
     mergingPrdIntoBase --> [*]
 ```
 
+## Supported project types
+
+`ai-sm` itself, `/grill`, `/to-prd-issues`, and the git/GitLab mechanics are language-agnostic — none of them look at what's inside the target repo. **Installing/running `ai-sm` doesn't depend on the target project's language either**: `npx github:Clark06110/ai-state-manager <command>` works in any directory, with or without a `package.json` — you don't need the target repo to be a Node project to add `ai-sm` as a devDependency of your tooling. (`npm install --save-dev git+https://...` also works the same way in any repo; it just adds/uses a `package.json` if there wasn't one.)
+
+The one place that *is* stack-aware is `develop`'s independent test re-run (`testRunnerActor.ts`) — it needs to know how to actually execute your test suite to verify `/tdd`'s red/green claims, rather than trusting the agent's word for it. It detects the stack from a manifest file at the repo root:
+
+| Language / ecosystem | Detected via | Test command run |
+|---|---|---|
+| Node.js / TypeScript | `package.json` | `npm test` |
+| Python | `pytest.ini` or `pyproject.toml` | `pytest` |
+| Go | `go.mod` | `go test ./...` |
+| Rust | `Cargo.toml` | `cargo test` |
+| Java (Maven) | `pom.xml` | `./mvnw test` (or `mvn test` if no wrapper) |
+| Java / Kotlin (Gradle) | `build.gradle` or `build.gradle.kts` | `./gradlew test` (or `gradle test` if no wrapper) |
+| Ruby | `Gemfile` | `bundle exec rspec` |
+| PHP | `composer.json` | `composer test` |
+| .NET / C# | any `*.csproj` or `*.sln` | `dotnet test` |
+| Anything else | — | `develop` fails at `verifyingGreen` with "Could not detect a test command" — `/grill`/`/to-prd-issues` still work fine, only the automated TDD verification is affected |
+
+Don't see your stack, or use a non-default test command? Extend `detectTestCommand` in `src/actors/testRunnerActor.ts` (and mirror the same list in `templates/skills/tdd/SKILL.md` so the skill's own test run matches what gets independently re-verified afterward).
+
 ## Commands
 
-| Command | Does |
-|---|---|
-| `ai-sm init [dir]` | Scaffolds `/grill`, `/to-prd-issues`, `/tdd` into `<dir>/.claude/skills/` (idempotent — never overwrites a customized skill; `--force` to overwrite) |
-| `ai-sm run` | Interactive orchestrator — pick a workflow, fill in inputs, chain into the next stage, repeat |
-| `ai-sm start <workflow> --input '<json>'` | Run one workflow non-interactively (`grill`, `to-prd-issues`, `develop`, or `code-review`) |
-| `ai-sm status [runId]` | Show a run's status (most recent if omitted) |
-| `ai-sm resume <runId>` | Resume a paused/interrupted run from its last persisted state |
-| `ai-sm list [--status <filter>]` | List all runs |
-| `ai-sm workflows` | List available workflows |
+Same subcommands everywhere — only the invocation prefix changes per environment (`--inspect` opens the XState inspector on `localhost:4444`, Docker needs `--service-ports` for that port to actually be reachable).
 
-Every state transition is persisted (`~/.ai-state-manager/runs/<runId>/snapshot.json`), so `ai-sm resume` picks a machine back up exactly where it left off — including mid-way through the `develop` loop, issue by issue.
+| Does | devDependency / `npx` | Docker |
+|---|---|---|
+| One-time `claude` auth | `claude auth login` (outside `ai-sm`, on the host) | `docker compose run --rm -it login` |
+| Scaffold `/grill`, `/to-prd-issues`, `/tdd` into `.claude/skills/` (idempotent; `--force` to overwrite) | `npx ai-sm init [dir]` | `docker compose run --rm -it ai-sm init` |
+| Interactive orchestrator — pick a workflow, fill in inputs, chain into the next stage | `npx ai-sm run` | `docker compose run --rm -it ai-sm run` |
+| ...with the XState inspector | `npx ai-sm run --inspect` | `docker compose run --rm -it --service-ports ai-sm run --inspect` |
+| Run one workflow non-interactively (`grill`, `to-prd-issues`, `develop`, `code-review`) | `npx ai-sm start <workflow> --input '<json>'` | `docker compose run --rm ai-sm start <workflow> --input '<json>'` |
+| List available workflows | `npx ai-sm workflows` | `docker compose run --rm ai-sm workflows` |
+| Show a run's status (most recent if omitted) | `npx ai-sm status [runId]` | `docker compose run --rm ai-sm status [runId]` |
+| Resume a paused/interrupted run | `npx ai-sm resume <runId>` | `docker compose run --rm ai-sm resume <runId>` |
+| List all runs | `npx ai-sm list [--status <filter>]` | `docker compose run --rm ai-sm list [--status <filter>]` |
+
+Every state transition is persisted (`~/.ai-state-manager/runs/<runId>/snapshot.json` — inside the container for the Docker path, i.e. the `ai-sm-data` volume), so `resume` picks a machine back up exactly where it left off — including mid-way through the `develop` loop, issue by issue.
 
 ## Running it
 
-**As a devDependency (recommended, no Docker):** requires `claude`, `git`, and `glab` installed and configured on your machine. Run `ai-sm` from inside the target repo — `workingDir` defaults to `process.cwd()`, so it edits that repo directly. Drop a `.env-dev` (gitignored, see `.env-dev.example`) with `GITLAB_TOKEN=...` at the repo root and it's picked up automatically at startup (`process.loadEnvFile()`, no dependency needed) — no repo URL to configure, `glab` reads the project straight from `git remote -v`.
+Two environments, same `ai-sm` underneath — pick based on what's already on the machine running it.
 
-**Via Docker** (reproducible environment, useful for CI or machines without the CLIs above):
+| Environment | When to use | Requires on the host | One-time setup |
+|---|---|---|---|
+| **devDependency / `npx`** (recommended) | `claude`, `git`, `glab` already installed and configured locally | `claude`, `git`, `glab` on PATH; `claude` already authenticated (`claude auth login`, outside this tool) | `npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git` (optional — `npx github:Clark06110/ai-state-manager <command>` works even without installing it) |
+| **Docker** | Those CLIs aren't installed/configured, or you want a reproducible environment (e.g. CI) | Just Docker | `docker compose build`, then `docker compose run --rm -it login` (one-time OAuth for `claude`, persisted in a volume) |
 
-```bash
-docker compose run --rm -it login   # one-time OAuth
-docker compose run --rm -it ai-sm init
-docker compose run --rm -it ai-sm run
-```
+Either way, run it **from inside the target repo** (devDependency: literally `cd` there; Docker: bind-mount it as `/workspace`) — `workingDir` defaults to `process.cwd()`/`/workspace`, so `develop`'s `/tdd` sessions edit that repo's files directly. Drop a `.env-dev` (gitignored, see `.env-dev.example`) with `GITLAB_TOKEN=...` at the repo root and it's picked up automatically at startup (`process.loadEnvFile()`, no dependency needed) — no repo URL to configure, `glab` reads the project straight from `git remote -v`.
 
-See `CLAUDE.md` for the full command reference and internal architecture notes.
+See `CLAUDE.md` for internal architecture notes.
 
 ## License
 

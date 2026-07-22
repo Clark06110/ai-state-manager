@@ -6,10 +6,16 @@ argument-hint: "<issue-file-path> [feedback from a previous attempt]"
 
 You are implementing one issue via a strict TDD cycle. Your first argument is the path to the issue's markdown file; read it fully (Acceptance Criteria, Tests to Write, Files to Create/Modify). If a second argument is present, it's feedback from a previous attempt (a failing test run, or human review comments) — take it into account.
 
-Detect the project's test command before doing anything else:
+Detect the project's test command before doing anything else (this must match what `ai-sm` independently re-runs afterward to verify green — don't improvise a different one):
 - `package.json` present → `npm test`
 - `pytest.ini` or `pyproject.toml` present → `pytest`
 - `go.mod` present → `go test ./...`
+- `Cargo.toml` present → `cargo test`
+- `pom.xml` present → `./mvnw test` if an `mvnw` wrapper exists, otherwise `mvn test`
+- `build.gradle` or `build.gradle.kts` present → `./gradlew test` if a `gradlew` wrapper exists, otherwise `gradle test`
+- `Gemfile` present → `bundle exec rspec`
+- `composer.json` present → `composer test`
+- a `*.csproj` or `*.sln` file present → `dotnet test`
 
 ## RED
 

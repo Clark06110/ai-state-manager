@@ -93,7 +93,7 @@ ai-sm start <workflow> --input '{"key":"val"}'
 | `src/actors/humanActor.ts` | `humanActor` — reads stdin from user, returns `Promise<string>` |
 | `src/actors/gitActor.ts` | `createBranchActor`, `pushBranchActor`, `commitAndPushActor`, `getDiffActor`, `mergeIntoBranchActor` (fallback merge path when GitLab isn't detected) |
 | `src/actors/mergeRequestActor.ts` | `detectGitlabRemoteActor` (static check: does `git remote` look like GitLab and is `GITLAB_TOKEN` set — no network preflight), `createMergeRequestActor`, `mergeRequestStatusActor`, `createAndMergeMergeRequestActor` — GitLab MRs via `glab mr create`/`glab mr merge --auto-merge`, with polling |
-| `src/actors/testRunnerActor.ts` | `runTestSuiteActor` — detects and actually re-runs the test suite (`npm test`/`pytest`/`go test`), independent of the `/tdd` session's own report |
+| `src/actors/testRunnerActor.ts` | `runTestSuiteActor` — detects and actually re-runs the test suite (Node/Python/Go/Rust/Java-Maven/Java-Gradle/Ruby/PHP/.NET — see its `detectTestCommand`), independent of the `/tdd` session's own report |
 | `src/actors/skillProvisionActor.ts` | `provisionSkills(workingDir)` / `ensureSkillsActor` — idempotently copies `templates/skills/*` into `.claude/skills/` |
 | `src/workflows/markdownArtifact.ts` | Shared issue frontmatter parser (`parseIssueFile`/`parseIssueBlocks`), `updateFrontmatterField`, `extractProjectCode`/`extractProjectSlug` |
 | `src/workflows/machineHelpers.ts` | `failOnError()` — shared `onError` transition (assign error → `failed`) |

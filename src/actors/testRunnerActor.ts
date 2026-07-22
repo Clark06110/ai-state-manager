@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fromPromise } from 'xstate';
 
@@ -13,10 +13,30 @@ export interface RunTestSuiteResult {
   output: string;
 }
 
+function has(cwd: string, name: string): boolean {
+  return existsSync(join(cwd, name));
+}
+
+function hasFileWithExtension(cwd: string, ext: string): boolean {
+  try {
+    return readdirSync(cwd).some((f) => f.endsWith(ext));
+  } catch {
+    return false;
+  }
+}
+
+// Wrapper scripts (mvnw/gradlew) are committed executable in the vast majority of repos that
+// have them — prefer the pinned wrapper version over whatever `mvn`/`gradle` is on PATH.
 function detectTestCommand(cwd: string): string | null {
-  if (existsSync(join(cwd, 'package.json'))) return 'npm test';
-  if (existsSync(join(cwd, 'pytest.ini')) || existsSync(join(cwd, 'pyproject.toml'))) return 'pytest';
-  if (existsSync(join(cwd, 'go.mod'))) return 'go test ./...';
+  if (has(cwd, 'package.json')) return 'npm test';
+  if (has(cwd, 'pytest.ini') || has(cwd, 'pyproject.toml')) return 'pytest';
+  if (has(cwd, 'go.mod')) return 'go test ./...';
+  if (has(cwd, 'Cargo.toml')) return 'cargo test';
+  if (has(cwd, 'pom.xml')) return has(cwd, 'mvnw') ? './mvnw test' : 'mvn test';
+  if (has(cwd, 'build.gradle') || has(cwd, 'build.gradle.kts')) return has(cwd, 'gradlew') ? './gradlew test' : 'gradle test';
+  if (has(cwd, 'Gemfile')) return 'bundle exec rspec';
+  if (has(cwd, 'composer.json')) return 'composer test';
+  if (hasFileWithExtension(cwd, '.csproj') || hasFileWithExtension(cwd, '.sln')) return 'dotnet test';
   return null;
 }
 
@@ -30,7 +50,7 @@ export const runTestSuiteActor = fromPromise<RunTestSuiteResult, RunTestSuiteInp
     const command = detectTestCommand(input.cwd);
     if (!command) {
       throw new Error(
-        `Could not detect a test command in ${input.cwd} (looked for package.json, pytest.ini/pyproject.toml, go.mod).`
+        `Could not detect a test command in ${input.cwd} (looked for package.json, pytest.ini/pyproject.toml, go.mod, Cargo.toml, pom.xml, build.gradle(.kts), Gemfile, composer.json, *.csproj/*.sln).`
       );
     }
     try {
