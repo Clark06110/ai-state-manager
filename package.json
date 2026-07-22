@@ -1,0 +1,52 @@
+{
+  "name": "ai-state-manager",
+  "version": "0.1.0",
+  "description": "Dev workflows as XState v5 machines powered by claude CLI",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Ippon Technologies",
+  "homepage": "https://github.com/Clark06110/ai-state-manager#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Clark06110/ai-state-manager.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Clark06110/ai-state-manager/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "xstate",
+    "gitlab",
+    "ai-agent",
+    "tdd",
+    "developer-tools"
+  ],
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "bin": {
+    "ai-sm": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@statelyai/inspect": "^0.7.2",
+    "commander": "^12.1.0",
+    "xstate": "^5.32.4"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0"
+  }
+}

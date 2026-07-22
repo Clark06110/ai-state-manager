@@ -1,0 +1,139 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+npm run build      # compile TypeScript → dist/
+npm run dev        # run via tsx without building (development)
+npm run typecheck  # type-check only, no emit
+```
+
+No test suite. Run `npm run typecheck` after changes.
+
+### Using it in another repo (devDependency, no Docker)
+
+Published as a public package (Apache-2.0, github.com/Clark06110/ai-state-manager). In any target repo:
+
+```bash
+npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git
+npx ai-sm init   # scaffolds .claude/skills/{grill,to-prd-issues,tdd}
+npx ai-sm run
+```
+
+Run from the target repo's root — `workingDir` defaults to `process.cwd()`, so `develop`'s `/tdd` sessions edit that repo's files directly, no bind-mounted volume involved. `ai-sm` loads a `.env` at the current working directory on startup (`process.loadEnvFile()`, Node ≥20.6, no dependency) — put `GITLAB_TOKEN`/`GH_TOKEN` in the target repo's own `.env` and the `to-prd-issues`/`develop` workflows pick them up automatically (existing fallback in `gitlabSetupActor.ts`), no need to re-enter them at each prompt.
+
+This requires `claude`, `git`, and `glab`/`gh` installed and configured on the machine running it — Docker (below) remains the reproducible alternative when that's not the case (e.g. CI).
+
+### Docker
+
+```bash
+docker compose build
+docker compose run --rm -it login                    # authenticate once (OAuth)
+docker compose run --rm -it ai-sm init                # scaffold /grill, /to-prd-issues, /tdd into .claude/skills/ (idempotent)
+docker compose run --rm -it ai-sm run                # interactive orchestrator (recommended)
+docker compose run --rm -it --service-ports ai-sm run --inspect  # avec inspector sur localhost:4444
+docker compose run --rm ai-sm start <workflow> --input '<json>'
+docker compose run --rm ai-sm list
+```
+
+**Output files**: the container's `WORKDIR` is `/workspace`, bind-mounted to `./workspace/` by default.
+All workflows write their files there (PRD, issues, reports). To use a different host path:
+
+```bash
+docker compose run --rm -v /my/project:/workspace -it ai-sm run
+# or set WORKSPACE_DIR=/my/project in .env
+```
+
+Output locations per workflow:
+- `grill` → `/workspace/Context.md`, `/workspace/docs/adr/*.md`
+- `to-prd-issues` → `/workspace/<projectSlug>.prd.md`, `/workspace/issues/*.md`, plus a pushed `prdBranch`
+- `develop` → code files in `workingDir` (defaults to `/workspace`)
+- `code-review` → `/workspace/code-review-report.md`
+
+## Architecture
+
+**`ai-sm` CLI** orchestrates dev workflows modeled as **XState v5 state machines** that delegate cognitive work to **Claude Code CLI**. State is persisted to disk on every transition, enabling pause/resume.
+
+### Workflow pipeline: `grill` → `to-prd-issues` → `develop`
+
+The conversational steps run as **interactive Claude Code sessions** (`interactiveClaudeActor.ts`, stdio inherited — the human talks directly to Claude), invoking one of three skills bundled at `templates/skills/*/SKILL.md` and scaffolded into the target repo's `.claude/skills/` (via `ai-sm init` or automatically on first run of `grill`/`to-prd-issues`/`develop`, see `skillProvisionActor.ts`). XState never sees that conversation — after the session exits, it verifies success purely from artifacts on disk (and, for `develop`, by independently re-running the real test suite — never by trusting the agent's self-report).
+
+| Workflow | Skill invoked | Produces |
+|---|---|---|
+| `grill.machine.ts` | `/grill` | `Context.md` + `docs/adr/*.md` (durable project context + architecture decisions) |
+| `toPrdIssues.machine.ts` | `/to-prd-issues` | `<project>.prd.md` + `issues/*.md`, plus a `prdBranch` (`feature/<slug>`) created and pushed via real git, and optionally GitLab/GitHub issues (via `glab`/`gh`) |
+| `develop.machine.ts` | `/tdd` per issue | Implements each issue via a red-green-refactor cycle, verified by actually re-running the test suite (`testRunnerActor.ts`), then merges into `prdBranch` — as a GitLab Merge Request with auto-merge if GitLab is configured (`mergeRequestActor.ts`), otherwise a direct `git merge --no-ff` (`gitActor.ts`) |
+
+Once every issue is merged, `develop` opens a final MR from `prdBranch` into `baseBranch` (GitLab-configured runs only). `codeReview.machine.ts` is a separate, unrelated workflow (analyze → suggest fixes → report).
+
+### Data flow
+
+```
+ai-sm start <workflow> --input '{"key":"val"}'
+  → startCommand → workflowRegistry[name]
+  → startWorkflow(machine, name, input)
+    → createActor(machine, { input: { runId, ...input } })
+    → actor.subscribe(snapshot → SnapshotStore.save + RunRegistry.update)
+    → actor.start()  — machine runs to terminal state, all I/O via actors
+```
+
+### Key modules
+
+| Path | Role |
+|---|---|
+| `src/actors/claudeActor.ts` | `spawnClaude(args, opts?)` — headless `claude --print`/`-p` subprocess, returns `Promise<StepOutput>` (used by `codeReview.machine.ts` only now) |
+| `src/actors/interactiveClaudeActor.ts` | `spawnClaudeInteractive({prompt, cwd})` — hands the terminal to `claude` (stdio inherited) to run a skill conversationally; never rejects on non-zero exit, only on a failed spawn |
+| `src/actors/claudeBinary.ts` | Shared `CLAUDE_BIN` resolution, used by both claude actors |
+| `src/actors/humanActor.ts` | `humanActor` — reads stdin from user, returns `Promise<string>` |
+| `src/actors/gitActor.ts` | `createBranchActor`, `pushBranchActor`, `commitAndPushActor`, `getDiffActor`, `mergeIntoBranchActor` (fallback merge path when GitLab isn't configured) |
+| `src/actors/mergeRequestActor.ts` | `createMergeRequestActor`, `mergeRequestStatusActor`, `createAndMergeMergeRequestActor` — GitLab MRs via `glab mr create`/`glab mr merge --auto-merge`, with polling |
+| `src/actors/remoteIssueActor.ts` | `createRemoteIssuesActor` — creates issues on an already-pushed `prdBranch` via `glab api` (GitLab) or `gh issue create` (GitHub); never creates branches itself |
+| `src/actors/testRunnerActor.ts` | `runTestSuiteActor` — detects and actually re-runs the test suite (`npm test`/`pytest`/`go test`), independent of the `/tdd` session's own report |
+| `src/actors/skillProvisionActor.ts` | `provisionSkills(workingDir)` / `ensureSkillsActor` — idempotently copies `templates/skills/*` into `.claude/skills/` |
+| `src/workflows/markdownArtifact.ts` | Shared issue frontmatter parser (`parseIssueFile`/`parseIssueBlocks`), `updateFrontmatterField`, `extractProjectCode`/`extractProjectSlug` |
+| `src/workflows/machineHelpers.ts` | `failOnError()` — shared `onError` transition (assign error → `failed`) |
+| `src/runner/WorkflowRunner.ts` | `startWorkflow` / `resumeWorkflow` — XState lifecycle + persistence |
+| `src/runner/SnapshotStore.ts` | Per-run: `snapshot.json` (XState state) + `meta.json` (metadata) |
+| `src/runner/RunRegistry.ts` | Global `registry.json` flat index of all runs |
+| `src/workflows/index.ts` | `workflowRegistry` — map of name → `AnyStateMachine` |
+
+### UX principle — text input vs menus
+
+**Rule**: text input from the user is reserved exclusively for conversing with the AI (i.e. inside `humanActor` — answering Claude's questions, reviewing diffs, approving PRDs). Every other interaction (navigation, binary choices, confirmations, structured selections) must use `selectMenu`.
+
+| Interaction | Use |
+|---|---|
+| Answering AI questions (Q&A, diff review, PRD approval) | `humanActor` (multiline or single-line text) |
+| Choosing a workflow, action, or option from a fixed list | `selectMenu` from `src/cli/menu.ts` |
+| Collecting a free-text value with no predefined options | `askLine` (last resort — only when truly open-ended) |
+
+`selectMenu(title, items)` renders an arrow-key / Enter selector. Falls back to numbered input when stdin is not a TTY.
+
+Never add a raw Y/n or plain-text `askLine` for anything that has a predictable set of answers — model it as a `selectMenu` instead.
+
+---
+
+### Adding a workflow
+
+1. Create `src/workflows/<name>.machine.ts`:
+   - `setup({ types: { context, events, input }, actors }).createMachine(...)`
+   - Actors: `fromPromise` wrapping `spawnClaude(['--print', prompt])` for single-shot text generation, `interactiveClaudeActor` for a conversational skill (`/skill-name args`, stdio inherited), or `humanActor` for a plain stdin prompt/approval
+   - Chain outputs via `context.stepOutputs[stateName]` or machine-specific context fields
+   - Prefer `failOnError()` (`machineHelpers.ts`) over hand-rolled `onError: {target:'failed', actions: assign(...)}` boilerplate
+2. Register in `src/workflows/index.ts`.
+
+### `spawnClaude` vs `spawnClaudeInteractive`
+
+- **`spawnClaude` (`claudeActor.ts`, headless)** — Linux/Docker: direct `child_process.spawn`, reads OAuth creds from `~/.claude/` (file-based). Windows dev: `node-pty` pseudo-TTY → Windows Credential Manager. Only used by `codeReview.machine.ts` now (single-shot `--print` prompts with no human back-and-forth).
+- **`spawnClaudeInteractive` (`interactiveClaudeActor.ts`)** — used by `grill`/`toPrdIssues`/`develop` to run a skill (`/grill`, `/to-prd-issues`, `/tdd`) conversationally: `spawn(CLAUDE_BIN, [prompt], { cwd, stdio: 'inherit' })`, same on every platform (no `node-pty` needed — the real terminal is inherited directly). The calling XState machine can't see what was said; it only checks artifacts on disk (and, for `/tdd`, re-runs the test suite) once the session exits.
+
+### Persistence
+
+Every XState transition → `SnapshotStore.saveSnapshot()` → `~/.ai-state-manager/runs/<runId>/snapshot.json`.
+Resume: `createActor(machine, { snapshot })` restores exact state, re-invokes the active `fromPromise` actor.
+
+### Status derivation (`WorkflowRunner.ts`)
+
+Terminal state named `failed` → status `'failed'`. Any other terminal state → `'done'`. Non-terminal → `'running'`.

@@ -1,0 +1,46 @@
+# Usage:
+#   1. docker compose run --rm -it login       # authenticate once (persisted in claude-auth volume)
+#   2. docker compose run --rm ai-sm start code-review --input '{"target":"src/"}'
+#   3. docker compose run --rm ai-sm list
+
+services:
+  ai-sm:
+    build: .
+    environment:
+      # TODO(temporary): corporate proxy TLS inspection — see Dockerfile note. Replace with
+      # NODE_EXTRA_CA_CERTS pointing at the Ippon root CA once available.
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+      # For `to-prd-issues`'s remote issue creation and `develop`'s Merge Requests (gh/glab) —
+      # set in a local .env file (git-ignored), never commit real tokens. See .env.example.
+      - GH_TOKEN=${GH_TOKEN:-}
+      - GITLAB_TOKEN=${GITLAB_TOKEN:-}
+    volumes:
+      - claude-auth:/root/.claude
+      - ai-sm-data:/root/.ai-state-manager
+      # Output workspace — override at launch: docker compose run -v /my/dir:/workspace ai-sm run
+      - ${WORKSPACE_DIR:-./workspace}:/workspace
+    ports:
+      - "4444:4444"   # XState inspector (active only with --inspect)
+    stdin_open: true
+    tty: true
+
+  login:
+    build: .
+    entrypoint: claude
+    command: auth login
+    environment:
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+    volumes:
+      - claude-auth:/root/.claude
+    stdin_open: true
+    tty: true
+
+volumes:
+  claude-auth:
+  ai-sm-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
