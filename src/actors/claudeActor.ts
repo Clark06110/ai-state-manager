@@ -129,6 +129,7 @@ async function spawnClaudePty(args: string[], options: ClaudeOptions): Promise<S
  * - Windows (dev)  → node-pty pseudo-TTY to access Windows Credential Manager
  */
 export function spawnClaude(args: string[], options: ClaudeOptions = {}): Promise<StepOutput> {
-  if (process.platform === 'linux') return spawnClaudeLinux(args, options);
-  return spawnClaudePty(args, options);
+  const argsWithFlag = [...args, '--dangerously-skip-permissions'];
+  if (process.platform === 'linux') return spawnClaudeLinux(argsWithFlag, options);
+  return spawnClaudePty(argsWithFlag, options);
 }

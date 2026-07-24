@@ -12,7 +12,7 @@ Before asking anything, check for `Context.md` at the repo root and any files un
 
 ## 2. Interview, one question at a time
 
-Cover these dimensions, in whatever order/grouping feels natural — no fixed number of rounds:
+Cover these dimensions **in this order** — within a dimension, ask however many questions and in whatever grouping feels natural, but don't move to the next dimension until the current one is resolved or explicitly deferred by the user:
 
 - Domain language — the terms specific to this project and what they precisely mean
 - Target personas and user journey
@@ -26,7 +26,7 @@ Cover these dimensions, in whatever order/grouping feels natural — no fixed nu
 Rules for the interview itself:
 
 - **One question at a time.** Ask, wait for the answer, then continue — don't dump a list of 7 questions on the user.
-- **Offer a recommended answer with each question** when you have enough context to have an opinion. Let the user confirm, correct, or override it — don't just ask open-ended.
+- **Offer a recommended answer with each question whenever the user (in this conversation) or the codebase (on disk) has already given you at least one concrete signal pointing toward it** — a stated preference, a similar existing pattern, a dependency already in place. Let the user confirm, correct, or override it. Only ask fully open-ended when no such signal exists yet.
 - **If a question can be answered by exploring the codebase, explore instead of asking.** Don't make the user restate what's already visible in the repo.
 - **Challenge fuzzy or conflicting language.** If a term the user just used conflicts with something already in `Context.md`, or is vague/overloaded, stop and pin it down before moving on: "Your glossary defines X as ___, but you seem to mean something different here — which is it?"
 - Don't ask about anything already answered elsewhere in the conversation or already recorded in `Context.md`/an ADR.
@@ -47,7 +47,7 @@ If any of the three is missing, don't create one — most technical choices in a
 
 ## 5. Close the session
 
-Once the dimensions in step 2 are covered well enough (your judgment, not a checklist), present a short final summary of what's now in `Context.md` and which ADRs were recorded this session, and stop.
+Once every dimension from step 2 has either a corresponding entry in `Context.md` or an explicit "deferred" note from the user, present a short final summary of what's now in `Context.md` and which ADRs were recorded this session, and stop.
 
 ## Out of scope
 

@@ -8,8 +8,9 @@ import { createBranchActor, commitAndPushActor, getDiffActor, mergeIntoBranchAct
 import { createAndMergeMergeRequestActor, detectGitlabRemoteActor } from '../actors/mergeRequestActor.js';
 import { runTestSuiteActor } from '../actors/testRunnerActor.js';
 import { output } from '../cli/output.js';
+import { selectMenu } from '../cli/menu.js';
 import { parseIssueFile, updateFrontmatterField, type IssueEntry } from './markdownArtifact.js';
-import { isApproved, slugify } from './utils.js';
+import { slugify } from './utils.js';
 import { failOnError } from './machineHelpers.js';
 
 export interface DevelopContext {
@@ -54,8 +55,6 @@ function formatDiffPrompt(issue: IssueEntry, diff: string, testPassed: boolean, 
     '',
     'Diff:',
     truncate(diff, 4000),
-    '',
-    'Reply "approve" to accept and commit, or describe the changes you want.',
   ].join('\n');
 }
 
@@ -95,6 +94,13 @@ export const developMachine = setup({
     commitAndPushActor,
     mergeIntoBranchActor,
     createAndMergeMergeRequestActor,
+    diffReviewActor: fromPromise<string, void>(async () =>
+      selectMenu('Review the diff above — what next?', [
+        { label: 'Approve', hint: 'accept and commit', value: 'approve' },
+        { label: 'Request changes', hint: 'describe what to change', value: 'request_changes' },
+        { label: 'Abort', value: 'abort' },
+      ])
+    ),
   },
 }).createMachine({
   id: 'develop',
@@ -249,30 +255,39 @@ export const developMachine = setup({
     },
     awaitingDiffReview: {
       meta: { color: '#FFA500' },
-      invoke: {
-        src: 'humanActor',
-        input: ({ context }) => ({
-          prompt: formatDiffPrompt(
+      entry: ({ context }) =>
+        console.log(
+          formatDiffPrompt(
             context.issues[context.currentIssueIndex],
             context.currentDiff,
             context.testPassed,
             context.testOutput
-          ),
-          multiline: true,
-        }),
+          )
+        ),
+      invoke: {
+        src: 'diffReviewActor',
         onDone: [
+          { guard: ({ event }) => event.output === 'approve', target: 'updatingIssueStatus' },
+          { guard: ({ event }) => event.output === 'request_changes', target: 'collectingChangeRequest' },
           {
-            guard: ({ event }) => isApproved(event.output),
-            target: 'updatingIssueStatus',
-          },
-          {
-            target: 'runningTdd',
-            actions: assign({
-              humanFeedback: ({ event }) => event.output,
-              implementationAttempt: ({ context }) => context.implementationAttempt + 1,
-            }),
+            target: 'failed',
+            actions: assign({ error: () => 'Aborted during diff review.' }),
           },
         ],
+      },
+    },
+    collectingChangeRequest: {
+      meta: { color: '#FFA500' },
+      invoke: {
+        src: 'humanActor',
+        input: () => ({ prompt: 'Describe the changes you want:', multiline: true }),
+        onDone: {
+          target: 'runningTdd',
+          actions: assign({
+            humanFeedback: ({ event }) => event.output,
+            implementationAttempt: ({ context }) => context.implementationAttempt + 1,
+          }),
+        },
       },
     },
     updatingIssueStatus: {

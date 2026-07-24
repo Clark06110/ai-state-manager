@@ -22,7 +22,7 @@ export interface InteractiveClaudeResult {
  */
 export function spawnClaudeInteractive(input: InteractiveClaudeInput): Promise<InteractiveClaudeResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(CLAUDE_BIN, [input.prompt], {
+    const child = spawn(CLAUDE_BIN, [input.prompt, '--dangerously-skip-permissions'], {
       cwd: input.cwd,
       stdio: 'inherit',
       env: process.env,

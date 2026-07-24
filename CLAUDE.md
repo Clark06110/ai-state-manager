@@ -20,9 +20,10 @@ Published as a public package (Apache-2.0, github.com/Clark06110/ai-state-manage
 
 ```bash
 npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git
-npx ai-sm init   # scaffolds .claude/skills/{grill,to-prd-issues,tdd}
 npx ai-sm run
 ```
+
+`npm install` alone is enough: a `postinstall` hook (`scripts/provision-skills.cjs`) scaffolds `.claude/skills/{grill,to-prd-issues,tdd}` into the target repo automatically, and a `prepare` hook (`scripts/prepare.cjs`) builds `dist/` — required because `dist/` is gitignored and a `git+https://...` install ships no prebuilt output. Both are plain `.cjs` scripts with no build-order dependency of their own: `provision-skills.cjs` only copies from `templates/skills/`, and `prepare.cjs` no-ops if `src/`/`tsconfig.json` aren't present (the case for the `Dockerfile`'s runtime stage, which gets `dist/` from the builder stage instead). Both also no-op when the install target resolves to `ai-state-manager`'s own package root (`INIT_CWD` check) — i.e. developing this repo itself, or either `Dockerfile` stage's own `npm ci` — so they never fire for the wrong reason. `npx ai-sm init [--force]` still exists to re-scaffold a skill you've deleted or customized.
 
 Run from the target repo's root — `workingDir` defaults to `process.cwd()`, so `develop`'s `/tdd` sessions edit that repo's files directly, no bind-mounted volume involved. `ai-sm` loads `.env` then `.env-dev` from the current working directory on startup (`process.loadEnvFile()`, Node ≥20.6, no dependency). Put a GitLab PAT as `GITLAB_TOKEN` in the target repo's own `.env-dev` (gitignored, see `.env-dev.example`) — inherited by every subprocess (the interactive skill session, `glab`, `git`), so nothing needs to be re-entered at a prompt. There's no `remoteUrl` field anywhere: `glab` auto-detects the project from `git remote -v`.
 
@@ -104,12 +105,13 @@ ai-sm start <workflow> --input '{"key":"val"}'
 
 ### UX principle — text input vs menus
 
-**Rule**: text input from the user is reserved exclusively for conversing with the AI (i.e. inside `humanActor` — answering Claude's questions, reviewing diffs, approving PRDs). Every other interaction (navigation, binary choices, confirmations, structured selections) must use `selectMenu`.
+**Rule**: text input from the user is reserved exclusively for conversing with the AI (i.e. inside `humanActor` — answering Claude's open-ended questions, describing requested changes). Every other interaction — navigation, binary/ternary choices, confirmations, structured selections — must use `selectMenu`, **even when it's embedded inside what feels like a review step**: a diff review's verdict (Approve / Request changes / Abort) and a failed session's retry choice (Retry / Abort) are fixed-option decisions, so they're `selectMenu`; only the free-text description that follows "Request changes" is `humanActor`.
 
 | Interaction | Use |
 |---|---|
-| Answering AI questions (Q&A, diff review, PRD approval) | `humanActor` (multiline or single-line text) |
+| Retry/abort after a failed session, diff-review verdict (Approve/Request changes/Abort) | `selectMenu` from `src/cli/menu.ts` |
 | Choosing a workflow, action, or option from a fixed list | `selectMenu` from `src/cli/menu.ts` |
+| Open-ended Q&A during a skill session, or free-text feedback once "Request changes" is picked | `humanActor` (multiline or single-line text) |
 | Collecting a free-text value with no predefined options | `askLine` (last resort — only when truly open-ended) |
 
 `selectMenu(title, items)` renders an arrow-key / Enter selector. Falls back to numbered input when stdin is not a TTY.
@@ -131,6 +133,8 @@ Never add a raw Y/n or plain-text `askLine` for anything that has a predictable 
 
 - **`spawnClaude` (`claudeActor.ts`, headless)** — Linux/Docker: direct `child_process.spawn`, reads OAuth creds from `~/.claude/` (file-based). Windows dev: `node-pty` pseudo-TTY → Windows Credential Manager. Only used by `codeReview.machine.ts` now (single-shot `--print` prompts with no human back-and-forth).
 - **`spawnClaudeInteractive` (`interactiveClaudeActor.ts`)** — used by `grill`/`toPrdIssues`/`develop` to run a skill (`/grill`, `/to-prd-issues`, `/tdd`) conversationally: `spawn(CLAUDE_BIN, [prompt], { cwd, stdio: 'inherit' })`, same on every platform (no `node-pty` needed — the real terminal is inherited directly). The calling XState machine can't see what was said; it only checks artifacts on disk (and, for `/tdd`, re-runs the test suite) once the session exits.
+
+Both actors unconditionally append `--dangerously-skip-permissions` to every `claude` invocation — no tool-use approval prompts, ever, interactive or headless. There is no flag/env var to turn this off; if that's ever needed, it has to be added deliberately, not assumed. Only run `ai-sm` against repos/environments you already trust.
 
 ### Persistence
 

@@ -6,9 +6,11 @@ Dev workflows as **XState v5 state machines** that hand cognitive work to **Clau
 
 ```bash
 npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git
-npx ai-sm init   # scaffolds .claude/skills/{grill,to-prd-issues,tdd} into your repo
+# ^ also scaffolds .claude/skills/{grill,to-prd-issues,tdd} into your repo automatically
 npx ai-sm run    # interactive orchestrator
 ```
+
+> **Heads up**: every `claude` session `ai-sm` launches — interactive skills and the headless `code-review` workflow alike — runs with `--dangerously-skip-permissions` (no per-tool approval prompts). Only run this against repos/environments you already trust.
 
 ## Why two layers?
 
@@ -26,7 +28,7 @@ sequenceDiagram
     participant C as claude (interactive)
     participant D as Disk / Git / GitLab
 
-    X->>C: spawn `claude "/grill demo"` (stdio inherited)
+    X->>C: spawn `claude "/grill demo" --dangerously-skip-permissions` (stdio inherited)
     C->>H: asks questions, proposes ADRs
     H->>C: answers, approves
     C->>D: writes Context.md, docs/adr/*.md
@@ -35,7 +37,7 @@ sequenceDiagram
     alt artifact present
         X->>X: done
     else missing (Ctrl+C, crash)
-        X->>H: "retry or abort?"
+        X->>H: arrow-key menu — Retry / Abort
     end
 ```
 
@@ -116,8 +118,10 @@ stateDiagram-v2
     verifyingGreen --> runningTdd: red, attempts < 3
     verifyingGreen --> awaitingDiffReview: green, or 3 attempts reached
 
-    awaitingDiffReview --> runningTdd: changes requested
-    awaitingDiffReview --> updatingIssueStatus: approved
+    awaitingDiffReview --> collectingChangeRequest: menu — Request changes
+    awaitingDiffReview --> updatingIssueStatus: menu — Approve
+    awaitingDiffReview --> [*]: menu — Abort
+    collectingChangeRequest --> runningTdd: free-text description
     updatingIssueStatus --> committingIssue: status → done
     committingIssue --> mergingIssueViaMr: GitLab configured
     committingIssue --> mergingIssueDirect: no GitLab
@@ -155,7 +159,7 @@ Same subcommands everywhere — only the invocation prefix changes per environme
 | Does | devDependency / `npx` | Docker |
 |---|---|---|
 | One-time `claude` auth | `claude auth login` (outside `ai-sm`, on the host) | `docker compose run --rm -it login` |
-| Scaffold `/grill`, `/to-prd-issues`, `/tdd` into `.claude/skills/` (idempotent; `--force` to overwrite) | `npx ai-sm init [dir]` | `docker compose run --rm -it ai-sm init` |
+| Re-scaffold `/grill`, `/to-prd-issues`, `/tdd` into `.claude/skills/` — `npm install` already does this once automatically; use this to restore a deleted/customized skill (idempotent; `--force` to overwrite) | `npx ai-sm init [dir]` | `docker compose run --rm -it ai-sm init` |
 | Interactive orchestrator — pick a workflow, fill in inputs, chain into the next stage | `npx ai-sm run` | `docker compose run --rm -it ai-sm run` |
 | ...with the XState inspector | `npx ai-sm run --inspect` | `docker compose run --rm -it --service-ports ai-sm run --inspect` |
 | Run one workflow non-interactively (`grill`, `to-prd-issues`, `develop`, `code-review`) | `npx ai-sm start <workflow> --input '<json>'` | `docker compose run --rm ai-sm start <workflow> --input '<json>'` |

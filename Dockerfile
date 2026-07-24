@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 
 WORKDIR /build
 COPY package*.json tsconfig.json ./
+COPY scripts ./scripts
 COPY src ./src
 # TODO(temporary): corporate proxy TLS inspection breaks npm's cert chain in this build
 # environment. Disabling strict-ssl is a stopgap — replace with the corporate root CA
@@ -35,6 +36,7 @@ RUN curl -skL -o /tmp/glab.deb \
 WORKDIR /app
 
 COPY package*.json ./
+COPY scripts ./scripts
 # node-pty not needed on Linux — direct child_process.spawn handles OAuth creds
 RUN npm ci --omit=optional
 

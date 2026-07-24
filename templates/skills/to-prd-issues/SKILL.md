@@ -37,7 +37,7 @@ Write the PRD **exactly** at the path given as your argument (this exact path is
 
 Rules for the content:
 
-- **User Stories should be an extensive, numbered list** (`1. As a <persona>, I want <feature>, so that <benefit>`) covering every angle of the feature — this list drives the issue breakdown in step 3, so thin coverage here means thin issues later.
+- **User Stories should be a numbered list** (`1. As a <persona>, I want <feature>, so that <benefit>`) with **at least one story per persona × per main flow named in `## Goals`/`Context.md`** — this list drives the issue breakdown in step 3, so thin coverage here means thin issues later.
 - **No file paths or code snippets**, anywhere in the PRD — they go stale fast and this document is meant to stay durable. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (a state machine, a schema, a type shape), inline it and note briefly that it came from a prototype — trim it to the decision-rich part, not a working demo.
 - This document is consumed by AI coding agents to generate implementation tasks — be exhaustive and precise.
 
@@ -45,9 +45,13 @@ Show the user a draft and get their approval before moving on — a quick review
 
 ## 3. Decompose into issues — vertical slices, not layers
 
-Break the approved PRD into **tracer-bullet** issues: each one is a thin slice that cuts through every layer end-to-end (schema, API, UI, tests) rather than a horizontal slice of a single layer. A completed slice should be demoable or verifiable on its own. Prefer many thin slices over a few thick ones.
+Break the approved PRD into **tracer-bullet** issues: each one is a thin slice that cuts through every layer end-to-end (schema, API, UI, tests) rather than a horizontal slice of a single layer. A completed slice should be demoable or verifiable on its own, and sized to be implementable in a single `/tdd` red-green-refactor cycle (one coherent set of acceptance criteria, not a whole feature). If a slice needs more than ~5-7 acceptance criteria to be demoable, split it further.
 
-Classify each slice **AFK** (an agent can implement and get it merged with no human interaction) or **HITL** (needs a human decision — an architectural call, a design review — partway through). Prefer AFK where the slice allows it.
+Classify each slice **HITL** if at least one of these is true, **AFK** otherwise (AFK is the default):
+- it touches authentication, authorization, or payment flows
+- it changes a database schema or writes a migration
+- it has an irreversible external side effect (sending real emails/SMS, calling a third-party API that charges money or can't be undone)
+- the PRD itself flags the underlying decision as an open question or a close call between two valid approaches
 
 Write one file per issue to `issues/<ID>-slug.md` (create the `issues/` directory if needed). Use IDs of the form `<PROJECT>-001`, `<PROJECT>-002`, etc. (derive `<PROJECT>` from the PRD's project/file name, uppercase, hyphenated). Each issue file **must** follow exactly this format:
 

@@ -29,12 +29,15 @@
   },
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "scripts"
   ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepare": "node scripts/prepare.cjs",
+    "postinstall": "node scripts/provision-skills.cjs"
   },
   "dependencies": {
     "@statelyai/inspect": "^0.7.2",

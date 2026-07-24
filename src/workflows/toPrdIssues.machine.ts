@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { setup, assign, fromPromise } from 'xstate';
 import { ensureSkillsActor } from '../actors/skillProvisionActor.js';
 import { interactiveClaudeActor } from '../actors/interactiveClaudeActor.js';
-import { humanActor } from '../actors/humanActor.js';
 import { createBranchActor, pushBranchActor } from '../actors/gitActor.js';
 import { output } from '../cli/output.js';
+import { selectMenu } from '../cli/menu.js';
 import { parseIssueFile, type IssueEntry } from './markdownArtifact.js';
 import { slugify } from './utils.js';
 import { failOnError } from './machineHelpers.js';
@@ -52,7 +52,12 @@ export const toPrdIssuesMachine = setup({
     ),
     createBranchActor,
     pushBranchActor,
-    humanActor,
+    retryChoiceActor: fromPromise<string, void>(async () =>
+      selectMenu('No PRD and/or issues were found after the /to-prd-issues session.', [
+        { label: 'Retry', hint: 'resumes from any partial state', value: 'retry' },
+        { label: 'Abort', value: 'abort' },
+      ])
+    ),
   },
 }).createMachine({
   id: 'toPrdIssues',
@@ -111,14 +116,10 @@ export const toPrdIssuesMachine = setup({
     awaitingRetryChoice: {
       meta: { color: '#FFA500' },
       invoke: {
-        src: 'humanActor',
-        input: () => ({
-          prompt: 'No PRD and/or issues were found after the /to-prd-issues session. Reply "retry" to launch it again (it resumes from any partial state), or anything else to abort.',
-          multiline: false,
-        }),
+        src: 'retryChoiceActor',
         onDone: [
           {
-            guard: ({ event }) => event.output.trim().toLowerCase() === 'retry',
+            guard: ({ event }) => event.output === 'retry',
             target: 'runningToPrdIssues',
           },
           {

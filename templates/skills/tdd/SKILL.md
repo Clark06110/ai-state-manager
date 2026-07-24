@@ -23,11 +23,11 @@ Write only the tests — one per acceptance criterion and edge case listed in "T
 
 ## GREEN
 
-Implement the minimum necessary to make the tests pass, following the existing codebase's patterns and conventions and using "Files to Create / Modify" as guidance (you may deviate from that list if the real structure of the code requires it). Re-run the tests, iterate until everything passes.
+Implement only the code needed to make the RED tests pass — no code path, branch, or file that isn't exercised by one of them. Follow the existing codebase's patterns and conventions and use "Files to Create / Modify" as guidance (you may deviate from that list if the real structure of the code requires it, but not to add untested functionality). Re-run the tests, iterate until everything passes.
 
 ## REFACTOR
 
-Clean up the implementation without changing behavior (naming, duplication, structure). Re-run the tests once more to confirm they're still green after refactoring.
+Clean up the implementation without changing behavior (naming, duplication, structure) — scoped to the files touched in this cycle, not the wider codebase. Stop once the tests are still green and nothing in that scope has an obvious naming issue or duplicated logic left; don't go looking for unrelated cleanup elsewhere. Re-run the tests once more to confirm they're still green after refactoring.
 
 ## Out of scope
 

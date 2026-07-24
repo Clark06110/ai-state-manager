@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setup, assign, fromPromise } from 'xstate';
 import { ensureSkillsActor } from '../actors/skillProvisionActor.js';
 import { interactiveClaudeActor } from '../actors/interactiveClaudeActor.js';
-import { humanActor } from '../actors/humanActor.js';
+import { selectMenu } from '../cli/menu.js';
 import { failOnError } from './machineHelpers.js';
 
 export interface GrillContext {
@@ -29,7 +29,12 @@ export const grillMachine = setup({
     checkArtifactActor: fromPromise<boolean, { path: string }>(
       async ({ input }) => existsSync(input.path)
     ),
-    humanActor,
+    retryChoiceActor: fromPromise<string, void>(async () =>
+      selectMenu('No Context.md was found after the /grill session — it may have ended early.', [
+        { label: 'Retry', hint: 'resumes from any partial state', value: 'retry' },
+        { label: 'Abort', value: 'abort' },
+      ])
+    ),
   },
 }).createMachine({
   id: 'grill',
@@ -79,14 +84,10 @@ export const grillMachine = setup({
     awaitingRetryChoice: {
       meta: { color: '#FFA500' },
       invoke: {
-        src: 'humanActor',
-        input: () => ({
-          prompt: 'No Context.md was found after the /grill session — it may have ended early. Reply "retry" to launch it again (it resumes from any partial state), or anything else to abort.',
-          multiline: false,
-        }),
+        src: 'retryChoiceActor',
         onDone: [
           {
-            guard: ({ event }) => event.output.trim().toLowerCase() === 'retry',
+            guard: ({ event }) => event.output === 'retry',
             target: 'runningGrill',
           },
           {
