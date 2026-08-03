@@ -12,6 +12,7 @@ import { selectMenu } from '../cli/menu.js';
 import { parseIssueFile, updateFrontmatterField, type IssueEntry } from './markdownArtifact.js';
 import { slugify } from './utils.js';
 import { failOnError } from './machineHelpers.js';
+import { validateWorkingDir, validateIssueDir, validateGitRepo } from '../utils/validation.js';
 
 export interface DevelopContext {
   runId: string;
@@ -20,6 +21,7 @@ export interface DevelopContext {
   prdBranch: string;
   baseBranch: string;
   workingDir: string;
+  contextRepos: string[];
   useMergeRequests: boolean;
   issues: IssueEntry[];
   currentIssueIndex: number;
@@ -68,9 +70,17 @@ export const developMachine = setup({
       prdBranch: string;
       workingDir?: string;
       baseBranch?: string;
+      contextRepos?: string[];
     },
   },
   actors: {
+    validateInputActor: fromPromise<void, { workingDir: string; issueDir: string }>(
+      async ({ input }) => {
+        validateWorkingDir(input.workingDir);
+        validateIssueDir(input.issueDir);
+        await validateGitRepo(input.workingDir);
+      }
+    ),
     ensureSkillsActor,
     detectGitlabRemoteActor,
     loadIssuesActor: fromPromise<IssueEntry[], { issueDir: string }>(
@@ -104,7 +114,7 @@ export const developMachine = setup({
   },
 }).createMachine({
   id: 'develop',
-  initial: 'ensuringSkills',
+  initial: 'validatingInput',
   context: ({ input }) => ({
     runId: input.runId,
     workflowName: 'develop',
@@ -112,6 +122,7 @@ export const developMachine = setup({
     prdBranch: input.prdBranch,
     baseBranch: input.baseBranch ?? 'main',
     workingDir: input.workingDir ?? process.cwd(),
+    contextRepos: input.contextRepos ?? [],
     useMergeRequests: false,
     issues: [],
     currentIssueIndex: 0,
@@ -124,6 +135,14 @@ export const developMachine = setup({
     error: null,
   }),
   states: {
+    validatingInput: {
+      invoke: {
+        src: 'validateInputActor',
+        input: ({ context }) => ({ workingDir: context.workingDir, issueDir: context.issueDir }),
+        onDone: 'ensuringSkills',
+        onError: failOnError<DevelopContext>(),
+      },
+    },
     ensuringSkills: {
       meta: { color: '#4A90E2' },
       invoke: {
@@ -201,8 +220,11 @@ export const developMachine = setup({
       invoke: {
         src: 'interactiveClaudeActor',
         input: ({ context }) => {
+          const contextRepos = context.contextRepos.length > 0
+            ? `\n\nAdditional repos available for context only (read-only — do not modify or commit anything there): ${context.contextRepos.join(', ')}`
+            : '';
           const feedback = context.humanFeedback ? `\n\nPrevious attempt feedback:\n${context.humanFeedback}` : '';
-          return { prompt: `/tdd ${issueFilePathFor(context)}${feedback}`, cwd: context.workingDir };
+          return { prompt: `/tdd ${issueFilePathFor(context)}${contextRepos}${feedback}`, cwd: context.workingDir };
         },
         onDone: 'gettingDiff',
         onError: failOnError<DevelopContext>(),

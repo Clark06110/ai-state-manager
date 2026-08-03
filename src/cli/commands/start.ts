@@ -44,10 +44,19 @@ export async function startCommand(
 
     output.info(`Starting workflow "${currentName}"...`);
     const runId = await startWorkflow(entry.machine, currentName, currentInput, inspect);
-    output.success(`Done. Run ID: ${runId}`);
 
     const meta = new SnapshotStore(runId).loadMetadata();
     const snapshot = new SnapshotStore(runId).loadSnapshot();
+    const ctx = snapshot?.context as any;
+
+    if (meta?.status === 'failed') {
+      output.error(`${currentName} failed: ${ctx?.error || 'unknown error'}`);
+      output.info(`Run ID: ${runId}`);
+      output.info(`To resume, run: npx ai-sm resume ${runId}`);
+      break;
+    }
+
+    output.success(`Done. Run ID: ${runId}`);
 
     if (!entry.next || meta?.status !== 'done') break;
 

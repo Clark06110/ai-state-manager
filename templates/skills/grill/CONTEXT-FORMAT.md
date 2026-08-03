@@ -1,6 +1,6 @@
 # Context.md Format
 
-`Context.md` is the durable reference every other skill (`/to-prd-issues`, `/tdd`) reads before doing anything. It is not a spec, a scratchpad, or a place for implementation decisions — those go in the PRD or in code. It's the project's shared vocabulary and standing constraints.
+`docs/Context.md` is the durable reference every other skill (`/to-prd-issues`, `/tdd`) reads before doing anything. It is not a spec, a scratchpad, or a place for implementation decisions — those go in the PRD or in code. It's the project's shared vocabulary and standing constraints. See [PATHS.md](../PATHS.md) for how this fits with the other artifact locations.
 
 Create it lazily — only when the first point below is actually resolved. Update it **inline, section by section, as each point resolves in conversation** — never as a single write-up at the end of the session.
 

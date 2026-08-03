@@ -4,9 +4,23 @@ description: Implements a given issue through a strict red-green-refactor cycle 
 argument-hint: "<issue-file-path> [feedback from a previous attempt]"
 ---
 
-You are implementing one issue via a strict TDD cycle. Your first argument is the path to the issue's markdown file; read it fully (Acceptance Criteria, Tests to Write, Files to Create/Modify). If a second argument is present, it's feedback from a previous attempt (a failing test run, or human review comments) — take it into account.
+You are implementing one issue via a strict TDD cycle. Your first argument is the path to the issue's markdown file (normally under `docs/issues/` — see [PATHS.md](../PATHS.md)); read it fully (Acceptance Criteria, Tests to Write, Files to Create/Modify). If a second argument is present, it's feedback from a previous attempt (a failing test run, or human review comments) — take it into account.
 
-Detect the project's test command before doing anything else (this must match what `ai-sm` independently re-runs afterward to verify green — don't improvise a different one):
+## Available CLI tools
+
+See [AVAILABLE-TOOLS.md](../AVAILABLE-TOOLS.md) for the full list. During implementation, use whichever tool fits:
+
+- **Query/inspect databases** — `sqlite3`, `pgcli` for schema, test data
+- **Check APIs** — `curl`, `jq` to verify contracts or mock responses
+- **Search codebase** — `rg`, `fd` to find patterns, existing tests, related code
+- **File operations** — `bat` for quick preview, `cat` for content
+- **Git** — `git log`, `git show`, `git diff` to understand context
+
+No tool prescription — pick what solves the problem most quickly.
+
+## Detect test command
+
+This must match what `ai-sm` independently re-runs afterward to verify green — don't improvise a different one:
 - `package.json` present → `npm test`
 - `pytest.ini` or `pyproject.toml` present → `pytest`
 - `go.mod` present → `go test ./...`

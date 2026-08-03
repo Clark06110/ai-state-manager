@@ -1,0 +1,266 @@
+---
+# Playbook: Install best CLI tools for Claude integration
+# Covers 10 tool categories, no duplicates, optimized for each platform
+
+- name: Install Claude CLI extension tools
+  hosts: localhost
+  connection: local
+  gather_facts: yes
+
+  vars:
+    # 1. EMAIL
+    email_tools:
+      apt: [himalaya]
+      brew: [himalaya]
+      cargo: []
+      pip: []
+      npm: []
+
+    # 2. WEB SEARCH & SCRAPING
+    web_tools:
+      apt: [curl, jq, xdotool]
+      brew: [curl, jq]
+      cargo: [htmlq]
+      pip: []
+      npm: []
+
+    # 3. SOCIAL MEDIA & VIDEO
+    social_tools:
+      apt: []
+      brew: []
+      cargo: []
+      pip: [yt-dlp, toot]
+      npm: []
+
+    # 4. APIS & DATA
+    api_tools:
+      apt: [sqlite3]
+      brew: [sqlite3]
+      cargo: [xh]
+      pip: [pgcli, mycli]
+      npm: []
+
+    # 5. FILE OPERATIONS & SEARCH
+    file_tools:
+      apt: [fd-find, ripgrep, fzf, bat]
+      brew: [fd, ripgrep, fzf, bat]
+      cargo: [eza, zoxide]
+      pip: []
+      npm: []
+
+    # 6. PRODUCTIVITY & TASK MANAGEMENT
+    productivity_tools:
+      apt: [taskwarrior]
+      brew: [task, joplin]
+      cargo: []
+      pip: []
+      npm: []
+
+    # 7. CHAT & MESSAGING
+    chat_tools:
+      apt: []
+      brew: []
+      cargo: []
+      pip: []
+      npm: ["@slack/cli"]
+
+    # 8. GIT & REPOSITORY
+    git_tools:
+      apt: [gh, glab]
+      brew: [gh, glab]
+      cargo: []
+      pip: []
+      npm: []
+
+    # 9. DOCUMENT CONVERSION
+    doc_tools:
+      apt: [pandoc]
+      brew: [pandoc]
+      cargo: []
+      pip: []
+      npm: []
+
+    # 10. FEEDS & RSS
+    feed_tools:
+      apt: [newsboat]
+      brew: [newsboat]
+      cargo: []
+      pip: []
+      npm: []
+
+  tasks:
+    # ============================================
+    # APT (Debian/Ubuntu/Linux)
+    # ============================================
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+      become: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Install tools via apt (Linux)
+      apt:
+        name: "{{ (email_tools.apt + web_tools.apt + social_tools.apt + api_tools.apt + file_tools.apt + productivity_tools.apt + chat_tools.apt + git_tools.apt + doc_tools.apt + feed_tools.apt) | unique }}"
+        state: present
+      become: yes
+      when: ansible_os_family == "Debian"
+      register: apt_install
+
+    - name: Create symlink fd → fdfind (Linux compat)
+      file:
+        src: /usr/bin/fdfind
+        dest: /usr/local/bin/fd
+        state: link
+        force: yes
+      become: yes
+      when: ansible_os_family == "Debian" and not ansible_check_mode
+      ignore_errors: yes
+
+    # ============================================
+    # HOMEBREW (macOS / Homebrew on Linux)
+    # ============================================
+    - name: Install Homebrew (macOS/Linux)
+      shell: |
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      args:
+        creates: /usr/local/bin/brew
+      when: ansible_os_family == "Darwin" or ansible_system == "Linux"
+      register: brew_install
+      changed_when: "'Installation successful!' in brew_install.stdout or 'Homebrew is already installed' in brew_install.stdout"
+
+    - name: Install tools via Homebrew (macOS)
+      homebrew:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ (email_tools.brew + web_tools.brew + api_tools.brew + file_tools.brew + productivity_tools.brew + git_tools.brew + doc_tools.brew + feed_tools.brew) | unique }}"
+      when: ansible_os_family == "Darwin"
+
+    # ============================================
+    # CARGO (Rust toolchain)
+    # ============================================
+    - name: Check if cargo is installed
+      command: which cargo
+      register: cargo_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Rust/Cargo (if not present)
+      shell: |
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+      args:
+        creates: ~/.cargo/bin/cargo
+      when: cargo_check.rc != 0
+
+    - name: Install tools via Cargo (Rust)
+      shell: |
+        source $HOME/.cargo/env
+        cargo install {{ item }} --force
+      args:
+        executable: /bin/bash
+      loop: "{{ (web_tools.cargo + api_tools.cargo + file_tools.cargo) | unique }}"
+      register: cargo_result
+      changed_when: "'Installed' in cargo_result.stdout or 'Compiling' in cargo_result.stdout"
+      failed_when: cargo_result.rc != 0 and 'is already installed' not in cargo_result.stderr
+
+    # ============================================
+    # PIP (Python)
+    # ============================================
+    - name: Check if pip is installed
+      command: which pip3
+      register: pip_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Python pip (if not present)
+      package:
+        name: python3-pip
+        state: present
+      become: yes
+      when: pip_check.rc != 0
+
+    - name: Install tools via pip
+      pip:
+        name: "{{ item }}"
+        state: present
+        executable: pip3
+      loop: "{{ (social_tools.pip + api_tools.pip) | unique }}"
+      register: pip_install
+      failed_when: pip_install.rc != 0 and 'Requirement already satisfied' not in pip_install.stdout
+
+    # ============================================
+    # NPM (Node.js)
+    # ============================================
+    - name: Check if Node.js is installed
+      command: which node
+      register: node_check
+      changed_when: false
+      failed_when: false
+
+    - name: Install Node.js (if not present)
+      package:
+        name: nodejs
+        state: present
+      become: yes
+      when: node_check.rc != 0 and ansible_os_family == "Debian"
+
+    - name: Install Node.js via Homebrew (macOS)
+      homebrew:
+        name: node
+        state: present
+      when: node_check.rc != 0 and ansible_os_family == "Darwin"
+
+    - name: Install tools via npm
+      npm:
+        name: "{{ item }}"
+        global: yes
+        state: present
+      loop: "{{ (chat_tools.npm) | unique }}"
+      register: npm_install
+      failed_when: npm_install.rc != 0 and 'already exists' not in npm_install.stdout
+
+    # ============================================
+    # VERIFICATION & SUMMARY
+    # ============================================
+    - name: Verify key tools are installed
+      command: "which {{ item }}"
+      loop:
+        - jq
+        - fd
+        - rg
+        - fzf
+        - curl
+        - git
+      register: verify_result
+      failed_when: false
+      changed_when: false
+
+    - name: Print installation summary
+      debug:
+        msg: |
+          ✓ Installation complete!
+
+          Tools installed by category:
+          1. EMAIL: himalaya
+          2. WEB: curl, jq, htmlq
+          3. SOCIAL: yt-dlp, toot
+          4. APIS: xh, pgcli, mycli, sqlite3
+          5. FILES: fd, ripgrep, fzf, bat, eza, zoxide
+          6. PRODUCTIVITY: taskwarrior, joplin
+          7. CHAT: @slack/cli
+          8. GIT: gh, glab
+          9. DOCS: pandoc
+          10. FEEDS: newsboat
+
+          Next steps:
+          - gh auth login          # GitHub auth
+          - glab auth login        # GitLab auth
+          - himalaya account new   # Add email account
+          - task                   # Verify taskwarrior
+          - newsboat              # Setup RSS feeds
+
+    - name: Show failed verifications
+      debug:
+        msg: "⚠ Missing: {{ item.item }}"
+      when: item.rc != 0
+      loop: "{{ verify_result.results }}"

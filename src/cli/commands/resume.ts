@@ -20,5 +20,16 @@ export async function resumeCommand(runId: string): Promise<void> {
 
   output.info(`Resuming "${meta.workflowName}" (${runId})...`);
   await resumeWorkflow(entry.machine, runId, meta.workflowName);
-  output.success('Workflow completed.');
+
+  const updatedMeta = store.loadMetadata();
+  const snapshot = store.loadSnapshot();
+  const ctx = snapshot?.context as any;
+
+  if (updatedMeta?.status === 'failed') {
+    output.error(`${meta.workflowName} failed: ${ctx?.error || 'unknown error'}`);
+    output.info(`Run ID: ${runId}`);
+    output.info('Fix the issue and resume again, or start fresh with: npx ai-sm run');
+  } else {
+    output.success('Workflow completed.');
+  }
 }

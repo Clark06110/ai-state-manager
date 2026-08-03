@@ -66,9 +66,13 @@ program
   .option('--status <filter>', 'Filter: running|paused|done|failed')
   .action(listCommand);
 
-try {
-  await program.parseAsync(process.argv);
-} catch (err) {
-  console.error('[ERR]', err instanceof Error ? err.message : String(err));
-  process.exit(1);
+async function main(): Promise<void> {
+  try {
+    await program.parseAsync(process.argv);
+  } catch (err) {
+    console.error('[ERR]', err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
 }
+
+void main();

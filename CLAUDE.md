@@ -23,7 +23,7 @@ npm install --save-dev git+https://github.com/Clark06110/ai-state-manager.git
 npx ai-sm run
 ```
 
-`npm install` alone is enough: a `postinstall` hook (`scripts/provision-skills.cjs`) scaffolds `.claude/skills/{grill,to-prd-issues,tdd}` into the target repo automatically, and a `prepare` hook (`scripts/prepare.cjs`) builds `dist/` — required because `dist/` is gitignored and a `git+https://...` install ships no prebuilt output. Both are plain `.cjs` scripts with no build-order dependency of their own: `provision-skills.cjs` only copies from `templates/skills/`, and `prepare.cjs` no-ops if `src/`/`tsconfig.json` aren't present (the case for the `Dockerfile`'s runtime stage, which gets `dist/` from the builder stage instead). Both also no-op when the install target resolves to `ai-state-manager`'s own package root (`INIT_CWD` check) — i.e. developing this repo itself, or either `Dockerfile` stage's own `npm ci` — so they never fire for the wrong reason. `npx ai-sm init [--force]` still exists to re-scaffold a skill you've deleted or customized.
+`npm install` alone is enough: a `postinstall` hook (`scripts/provision-skills.cjs`) scaffolds `.claude/skills/{grill,to-prd-issues,tdd,k8s-diagnose}` into the target repo automatically, and a `prepare` hook (`scripts/prepare.cjs`) builds `dist/` — required because `dist/` is gitignored and a `git+https://...` install ships no prebuilt output. Both are plain `.cjs` scripts with no build-order dependency of their own: `provision-skills.cjs` only copies from `templates/skills/`, and `prepare.cjs` no-ops if `src/`/`tsconfig.json` aren't present (the case for the `Dockerfile`'s runtime stage, which gets `dist/` from the builder stage instead). Both also no-op when the install target resolves to `ai-state-manager`'s own package root (`INIT_CWD` check) — i.e. developing this repo itself, or either `Dockerfile` stage's own `npm ci` — so they never fire for the wrong reason. `npx ai-sm init [--force]` still exists to re-scaffold a skill you've deleted or customized.
 
 Run from the target repo's root — `workingDir` defaults to `process.cwd()`, so `develop`'s `/tdd` sessions edit that repo's files directly, no bind-mounted volume involved. `ai-sm` loads `.env` then `.env-dev` from the current working directory on startup (`process.loadEnvFile()`, Node ≥20.6, no dependency). Put a GitLab PAT as `GITLAB_TOKEN` in the target repo's own `.env-dev` (gitignored, see `.env-dev.example`) — inherited by every subprocess (the interactive skill session, `glab`, `git`), so nothing needs to be re-entered at a prompt. There's no `remoteUrl` field anywhere: `glab` auto-detects the project from `git remote -v`.
 
@@ -34,7 +34,7 @@ This requires `claude`, `git`, and `glab` installed and configured on the machin
 ```bash
 docker compose build
 docker compose run --rm -it login                    # authenticate once (OAuth)
-docker compose run --rm -it ai-sm init                # scaffold /grill, /to-prd-issues, /tdd into .claude/skills/ (idempotent)
+docker compose run --rm -it ai-sm init                # scaffold /grill, /to-prd-issues, /tdd, /k8s-diagnose into .claude/skills/ (idempotent)
 docker compose run --rm -it ai-sm run                # interactive orchestrator (recommended)
 docker compose run --rm -it --service-ports ai-sm run --inspect  # avec inspector sur localhost:4444
 docker compose run --rm ai-sm start <workflow> --input '<json>'
@@ -50,10 +50,11 @@ docker compose run --rm -v /my/project:/workspace -it ai-sm run
 ```
 
 Output locations per workflow:
-- `grill` → `/workspace/Context.md`, `/workspace/docs/adr/*.md`
-- `to-prd-issues` → `/workspace/<projectSlug>.prd.md`, `/workspace/issues/*.md`, a pushed `prdBranch`, and matching GitLab work items (if a GitLab remote is configured)
+- `grill` → `/workspace/docs/Context.md`, `/workspace/docs/adr/*.md`
+- `to-prd-issues` → `/workspace/docs/prd/<projectSlug>.prd.md`, `/workspace/docs/issues/*.md`, a pushed `prdBranch`, and matching GitLab work items (if a GitLab remote is configured)
 - `develop` → code files in `workingDir` (defaults to `/workspace`)
 - `code-review` → `/workspace/code-review-report.md`
+- `k8s-diagnose` → `/workspace/docs/k8s-diagnosis/<slug>.md` — read-only `kubectl` inspection, never mutates cluster state
 
 ## Architecture
 
@@ -61,17 +62,19 @@ Output locations per workflow:
 
 ### Workflow pipeline: `grill` → `to-prd-issues` → `develop`
 
-The conversational steps run as **interactive Claude Code sessions** (`interactiveClaudeActor.ts`, stdio inherited — the human talks directly to Claude), invoking one of three skills bundled at `templates/skills/*/SKILL.md` and scaffolded into the target repo's `.claude/skills/` (via `ai-sm init` or automatically on first run of `grill`/`to-prd-issues`/`develop`, see `skillProvisionActor.ts`). XState never sees that conversation — after the session exits, it verifies success purely from artifacts on disk (and, for `develop`, by independently re-running the real test suite — never by trusting the agent's self-report).
+The conversational steps run as **interactive Claude Code sessions** (`interactiveClaudeActor.ts`, stdio inherited — the human talks directly to Claude), invoking one of four skills bundled under `templates/skills/*/` (`SKILL.md` plus annex files — `grill/{ADR-FORMAT,CONTEXT-FORMAT}.md`, the shared `PATHS.md` — copied file-by-file into the target repo's `.claude/skills/`, via `ai-sm init` or automatically on first run of `grill`/`to-prd-issues`/`develop`/`k8s-diagnose`, see `skillProvisionActor.ts`). Before spawning `claude` for `grill`/`to-prd-issues`/`k8s-diagnose`, the machine asks for optional free-text extra instructions (`humanActor.ts`), appends them to the computed slash-command prompt, and prints the exact result before sending it — see the `composingPrompt` state in `grill.machine.ts`/`toPrdIssues.machine.ts`/`k8sDiagnose.machine.ts`. XState never sees that conversation — after the session exits, it verifies success purely from artifacts on disk (and, for `develop`, by independently re-running the real test suite — never by trusting the agent's self-report).
 
 | Workflow | Skill invoked | Produces |
 |---|---|---|
-| `grill.machine.ts` | `/grill` | `Context.md` + `docs/adr/*.md`, updated **inline as the conversation progresses** (never batched) — see `templates/skills/grill/{CONTEXT-FORMAT,ADR-FORMAT}.md` |
-| `toPrdIssues.machine.ts` | `/to-prd-issues` | `<project>.prd.md` + `issues/*.md` (vertical-slice issues) as the local working copy, plus matching **GitLab work items** (PRD = parent issue, issues = children) created by the skill itself via `glab` — XState only creates + pushes the `prdBranch` (`feature/<slug>`) afterward |
+| `grill.machine.ts` | `/grill` | `docs/Context.md` + `docs/adr/*.md`, updated **inline as the conversation progresses** (never batched) — see `templates/skills/grill/{CONTEXT-FORMAT,ADR-FORMAT}.md` and `templates/skills/PATHS.md` |
+| `toPrdIssues.machine.ts` | `/to-prd-issues` | `docs/prd/<project>.prd.md` + `docs/issues/*.md` (vertical-slice issues) as the local working copy, plus matching **GitLab work items** (PRD = parent issue, issues = children) created by the skill itself via `glab` — XState only creates + pushes the `prdBranch` (`feature/<slug>`) afterward |
 | `develop.machine.ts` | `/tdd` per issue | Implements each issue via a red-green-refactor cycle, verified by actually re-running the test suite (`testRunnerActor.ts`), then merges into `prdBranch` — as a GitLab Merge Request with auto-merge if a GitLab remote + `GITLAB_TOKEN` are detected (`mergeRequestActor.ts`), otherwise a direct `git merge --no-ff` (`gitActor.ts`) |
 
-Once every issue is merged, `develop` opens a final MR from `prdBranch` into `baseBranch` (only when a GitLab remote was detected). `codeReview.machine.ts` is a separate, unrelated workflow (analyze → suggest fixes → report).
+Once every issue is merged, `develop` opens a final MR from `prdBranch` into `baseBranch` (only when a GitLab remote was detected).
 
-The three skills' content (interview style, ADR/Context conventions, vertical-slice issue breakdown) is adapted from [Loulen/prompt-driven-software-factory](https://github.com/Loulen/prompt-driven-software-factory) — worth reading directly for the reasoning behind those conventions.
+`k8sDiagnoseMachine.ts` and `codeReview.machine.ts` are both separate, standalone workflows — not part of the grill → to-prd-issues → develop pipeline, no `next` chaining. `k8sDiagnose.machine.ts` invokes the `/k8s-diagnose` skill (interactive, like grill) which is restricted to read-only `kubectl` subcommands (`get`/`describe`/`logs`/`events`/`top`/`cluster-info`/`api-resources`/`explain`/`version` — see `templates/skills/k8s-diagnose/SKILL.md` §0) and writes one `docs/k8s-diagnosis/<slug>.md` report per run; since the report's filename isn't predictable ahead of time (unlike `Context.md`), artifact verification diffs the directory listing before/after the session instead of checking a fixed path. `codeReview.machine.ts` is headless (`claudeActor.ts`'s `--print` mode, no skill file) — analyze → suggest fixes → report.
+
+The three interview-style skills' content (`grill`, `to-prd-issues`, `tdd` — ADR/Context conventions, vertical-slice issue breakdown) is adapted from [Loulen/prompt-driven-software-factory](https://github.com/Loulen/prompt-driven-software-factory) — worth reading directly for the reasoning behind those conventions. `k8s-diagnose` is unrelated to that lineage.
 
 ### Data flow
 
@@ -95,7 +98,8 @@ ai-sm start <workflow> --input '{"key":"val"}'
 | `src/actors/gitActor.ts` | `createBranchActor`, `pushBranchActor`, `commitAndPushActor`, `getDiffActor`, `mergeIntoBranchActor` (fallback merge path when GitLab isn't detected) |
 | `src/actors/mergeRequestActor.ts` | `detectGitlabRemoteActor` (static check: does `git remote` look like GitLab and is `GITLAB_TOKEN` set — no network preflight), `createMergeRequestActor`, `mergeRequestStatusActor`, `createAndMergeMergeRequestActor` — GitLab MRs via `glab mr create`/`glab mr merge --auto-merge`, with polling |
 | `src/actors/testRunnerActor.ts` | `runTestSuiteActor` — detects and actually re-runs the test suite (Node/Python/Go/Rust/Java-Maven/Java-Gradle/Ruby/PHP/.NET — see its `detectTestCommand`), independent of the `/tdd` session's own report |
-| `src/actors/skillProvisionActor.ts` | `provisionSkills(workingDir)` / `ensureSkillsActor` — idempotently copies `templates/skills/*` into `.claude/skills/` |
+| `src/actors/skillProvisionActor.ts` | `provisionSkills(workingDir)` / `ensureSkillsActor` — idempotently copies every file of `templates/skills/*` (plus the shared `PATHS.md`) into `.claude/skills/`, per file rather than per skill, so a previously-scaffolded skill still picks up newly added annex files |
+| `src/workflows/docPaths.ts` | Single source of truth for target-repo artifact paths (`getContextPath`/`getAdrDir`/`getPrdPath`/`getIssuesDir`/`getK8sDiagnosisDir`) — mirrors `templates/skills/PATHS.md`, consumed by `grill.machine.ts`/`toPrdIssues.machine.ts`/`k8sDiagnose.machine.ts` |
 | `src/workflows/markdownArtifact.ts` | Shared issue frontmatter parser (`parseIssueFile`/`parseIssueBlocks`), `updateFrontmatterField`, `extractProjectCode`/`extractProjectSlug` |
 | `src/workflows/machineHelpers.ts` | `failOnError()` — shared `onError` transition (assign error → `failed`) |
 | `src/runner/WorkflowRunner.ts` | `startWorkflow` / `resumeWorkflow` — XState lifecycle + persistence |
@@ -132,7 +136,7 @@ Never add a raw Y/n or plain-text `askLine` for anything that has a predictable 
 ### `spawnClaude` vs `spawnClaudeInteractive`
 
 - **`spawnClaude` (`claudeActor.ts`, headless)** — Linux/Docker: direct `child_process.spawn`, reads OAuth creds from `~/.claude/` (file-based). Windows dev: `node-pty` pseudo-TTY → Windows Credential Manager. Only used by `codeReview.machine.ts` now (single-shot `--print` prompts with no human back-and-forth).
-- **`spawnClaudeInteractive` (`interactiveClaudeActor.ts`)** — used by `grill`/`toPrdIssues`/`develop` to run a skill (`/grill`, `/to-prd-issues`, `/tdd`) conversationally: `spawn(CLAUDE_BIN, [prompt], { cwd, stdio: 'inherit' })`, same on every platform (no `node-pty` needed — the real terminal is inherited directly). The calling XState machine can't see what was said; it only checks artifacts on disk (and, for `/tdd`, re-runs the test suite) once the session exits.
+- **`spawnClaudeInteractive` (`interactiveClaudeActor.ts`)** — used by `grill`/`toPrdIssues`/`develop`/`k8sDiagnose` to run a skill (`/grill`, `/to-prd-issues`, `/tdd`, `/k8s-diagnose`) conversationally: `spawn(CLAUDE_BIN, [prompt], { cwd, stdio: 'inherit' })`, same on every platform (no `node-pty` needed — the real terminal is inherited directly). The calling XState machine can't see what was said; it only checks artifacts on disk (and, for `/tdd`, re-runs the test suite) once the session exits.
 
 Both actors unconditionally append `--dangerously-skip-permissions` to every `claude` invocation — no tool-use approval prompts, ever, interactive or headless. There is no flag/env var to turn this off; if that's ever needed, it has to be added deliberately, not assumed. Only run `ai-sm` against repos/environments you already trust.
 

@@ -3,24 +3,40 @@ import { join } from 'node:path';
 import { setup, assign, fromPromise } from 'xstate';
 import { ensureSkillsActor } from '../actors/skillProvisionActor.js';
 import { interactiveClaudeActor } from '../actors/interactiveClaudeActor.js';
+import { humanActor } from '../actors/humanActor.js';
 import { createBranchActor, pushBranchActor } from '../actors/gitActor.js';
 import { output } from '../cli/output.js';
 import { selectMenu } from '../cli/menu.js';
 import { parseIssueFile, type IssueEntry } from './markdownArtifact.js';
 import { slugify } from './utils.js';
 import { failOnError } from './machineHelpers.js';
+import { getPrdPath, getIssuesDir } from './docPaths.js';
 
 export interface ToPrdIssuesContext {
   runId: string;
   workflowName: 'to-prd-issues';
   workingDir: string;
+  contextRepos: string[];
   projectName: string;
+  contextPath: string;
+  adrDir: string;
   prdPath: string;
+  issuesDir: string;
   outputDir: string;
   baseBranch: string;
   prdBranch: string;
   issueFiles: IssueEntry[];
+  composedPrompt: string;
   error: string | null;
+}
+
+/** Builds the exact prompt sent to claude, appending context repos and the user's free-text extra instructions if any. */
+function buildPrompt(context: ToPrdIssuesContext, extra: string): string {
+  let base = `/to-prd-issues ${context.prdPath}\n\nWrite issues to ${context.outputDir}/<ID>-slug.md.`;
+  if (context.contextRepos.length > 0) {
+    base += `\n\nAdditional repos available for context only (read-only — do not modify or commit anything there): ${context.contextRepos.join(', ')}`;
+  }
+  return extra.trim() ? `${base}\n\n${extra.trim()}` : base;
 }
 
 type MachineEvent = { type: 'ABORT' };
@@ -34,11 +50,13 @@ export const toPrdIssuesMachine = setup({
       projectName: string;
       workingDir?: string;
       baseBranch?: string;
+      contextRepos?: string[];
     },
   },
   actors: {
     ensureSkillsActor,
     interactiveClaudeActor,
+    humanActor,
     checkArtifactsActor: fromPromise<{ prdExists: boolean; issueFiles: IssueEntry[] }, { prdPath: string; outputDir: string }>(
       async ({ input }) => {
         const prdExists = existsSync(input.prdPath);
@@ -65,16 +83,22 @@ export const toPrdIssuesMachine = setup({
   context: ({ input }) => {
     const workingDir = input.workingDir ?? process.cwd();
     const projectSlug = slugify(input.projectName);
+    const any_input = input as any;
     return {
       runId: input.runId,
       workflowName: 'to-prd-issues',
       workingDir,
+      contextRepos: input.contextRepos ?? [],
       projectName: input.projectName,
-      prdPath: join(workingDir, `${projectSlug}.prd.md`),
-      outputDir: join(workingDir, 'issues'),
+      contextPath: any_input.contextPath ?? '',
+      adrDir: any_input.adrDir ?? '',
+      prdPath: any_input.prdPath ?? getPrdPath(workingDir, projectSlug),
+      issuesDir: any_input.issuesDir ?? getIssuesDir(workingDir),
+      outputDir: any_input.issuesDir ?? getIssuesDir(workingDir),
       baseBranch: input.baseBranch ?? 'main',
       prdBranch: `feature/${projectSlug}`,
       issueFiles: [],
+      composedPrompt: '',
       error: null,
     };
   },
@@ -84,7 +108,30 @@ export const toPrdIssuesMachine = setup({
       invoke: {
         src: 'ensureSkillsActor',
         input: ({ context }) => ({ workingDir: context.workingDir }),
-        onDone: 'runningToPrdIssues',
+        onDone: 'composingPrompt',
+        onError: failOnError<ToPrdIssuesContext>(),
+      },
+    },
+    composingPrompt: {
+      meta: { color: '#FFA500' },
+      invoke: {
+        src: 'humanActor',
+        input: () => ({
+          prompt: 'Extra instructions to append to /to-prd-issues (leave empty and end with "." to skip, otherwise end your text with a line containing only "."):',
+          multiline: true,
+        }),
+        onDone: {
+          target: 'runningToPrdIssues',
+          actions: [
+            assign({ composedPrompt: ({ context, event }) => buildPrompt(context, event.output) }),
+            ({ context }) => {
+              output.line();
+              output.info('Prompt sent to claude:');
+              output.ai(context.composedPrompt);
+              output.line();
+            },
+          ],
+        },
         onError: failOnError<ToPrdIssuesContext>(),
       },
     },
@@ -92,7 +139,10 @@ export const toPrdIssuesMachine = setup({
       meta: { color: '#FFA500' },
       invoke: {
         src: 'interactiveClaudeActor',
-        input: ({ context }) => ({ prompt: `/to-prd-issues ${context.prdPath}`, cwd: context.workingDir }),
+        input: ({ context }) => ({
+          prompt: context.composedPrompt,
+          cwd: context.workingDir,
+        }),
         onDone: 'checkingArtifacts',
         onError: failOnError<ToPrdIssuesContext>(),
       },

@@ -5,11 +5,14 @@ import { startWorkflow } from '../runner/WorkflowRunner.js';
 import { SnapshotStore } from '../runner/SnapshotStore.js';
 import { output } from '../cli/output.js';
 import { selectMenu } from '../cli/menu.js';
+import { pickWorkingDirAndContext, type PickedContext } from '../cli/repoPicker.js';
 
 // No events needed — all navigation happens via terminal prompts.
 type OrchestratorEvent = { type: 'never' };
 
 interface OrchestratorContext {
+  workingDir: string;
+  contextRepos: string[];
   currentWorkflowName: string | null;
   currentInput: Record<string, unknown>;
   completedRuns: Array<{ runId: string; workflow: string }>;
@@ -35,6 +38,9 @@ export const orchestratorMachine = setup({
     input: {} as { inspect?: Observer<InspectionEvent> },
   },
   actors: {
+    // State: selectingContext — asked once per session, before any workflow is chosen
+    pickContextActor: fromPromise<PickedContext, void>(async () => pickWorkingDirAndContext('.')),
+
     // State: idle — interactive arrow-key menu to pick a workflow
     selectWorkflowActor: fromPromise<string, void>(async () => {
       const items = Object.entries(workflowRegistry)
@@ -124,8 +130,10 @@ export const orchestratorMachine = setup({
   },
 }).createMachine({
   id: 'orchestrator',
-  initial: 'idle',
+  initial: 'selectingContext',
   context: ({ input }) => ({
+    workingDir: '',
+    contextRepos: [],
     currentWorkflowName: null,
     currentInput: {},
     completedRuns: [],
@@ -135,6 +143,23 @@ export const orchestratorMachine = setup({
     error: null,
   }),
   states: {
+    selectingContext: {
+      invoke: {
+        src: 'pickContextActor',
+        onDone: {
+          target: 'idle',
+          actions: assign({
+            workingDir: ({ event }) => event.output.workingDir,
+            contextRepos: ({ event }) => event.output.contextRepos,
+          }),
+        },
+        onError: {
+          target: 'failed',
+          actions: assign({ error: ({ event }) => String(event.error) }),
+        },
+      },
+    },
+
     idle: {
       invoke: {
         src: 'selectWorkflowActor',
@@ -142,7 +167,7 @@ export const orchestratorMachine = setup({
           target: 'collecting',
           actions: assign({
             currentWorkflowName: ({ event }) => event.output,
-            currentInput: () => ({}),
+            currentInput: ({ context }) => ({ workingDir: context.workingDir, contextRepos: context.contextRepos }),
           }),
         },
         onError: {
@@ -219,7 +244,7 @@ export const orchestratorMachine = setup({
             target: 'collecting',
             actions: assign({
               currentWorkflowName: ({ event }) => event.output.workflowName ?? null,
-              currentInput: () => ({}),
+              currentInput: ({ context }) => ({ workingDir: context.workingDir, contextRepos: context.contextRepos }),
             }),
           },
           {

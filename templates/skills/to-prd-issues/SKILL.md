@@ -8,11 +8,22 @@ You are turning durable project context into a PRD and an implementation backlog
 
 ## 1. Read the existing context first
 
-Read `Context.md` at the repo root and every file under `docs/adr/`. If either is missing, stop and tell the user clearly: suggest running `/grill` first instead of improvising context from nothing.
+Read `docs/Context.md` and every file under `docs/adr/` — see [PATHS.md](../PATHS.md) for the full artifact location reference. If either is missing, stop and tell the user clearly: suggest running `/grill` first instead of improvising context from nothing.
+
+## Available CLI tools
+
+See [AVAILABLE-TOOLS.md](../AVAILABLE-TOOLS.md) for the full list. Use whichever tool best fits:
+
+- **Search code** — `rg`, `fd` to verify existing patterns, stack choices, test setup
+- **Query databases** — `pgcli`, `mycli`, `sqlite3` to understand data models if needed
+- **Fetch APIs/docs** — `curl`, `jq` to verify integrations mentioned in Context/ADRs
+- **Git history** — `git log`, `git show` to ground decisions in actual code
+
+Don't ask the user to re-explain what's already visible in the codebase.
 
 ## 2. Write the PRD — synthesize, don't interview
 
-You already have what you need from `Context.md`/ADRs and the codebase — do not re-interview the user question by question the way `/grill` does. Explore the codebase if you haven't already, respect the domain language from `## Language` in `Context.md`, and stay consistent with the ADRs (don't contradict a recorded decision without flagging it).
+You already have what you need from `docs/Context.md`/ADRs and the codebase — do not re-interview the user question by question the way `/grill` does. Explore the codebase if you haven't already, respect the domain language from `## Language` in `docs/Context.md`, and stay consistent with the ADRs (don't contradict a recorded decision without flagging it).
 
 Write the PRD **exactly** at the path given as your argument (this exact path is what the caller checks for afterward — don't pick a different name or location). Include ALL of these sections:
 
@@ -37,7 +48,7 @@ Write the PRD **exactly** at the path given as your argument (this exact path is
 
 Rules for the content:
 
-- **User Stories should be a numbered list** (`1. As a <persona>, I want <feature>, so that <benefit>`) with **at least one story per persona × per main flow named in `## Goals`/`Context.md`** — this list drives the issue breakdown in step 3, so thin coverage here means thin issues later.
+- **User Stories should be a numbered list** (`1. As a <persona>, I want <feature>, so that <benefit>`) with **at least one story per persona × per main flow named in `## Goals`/`docs/Context.md`** — this list drives the issue breakdown in step 3, so thin coverage here means thin issues later.
 - **No file paths or code snippets**, anywhere in the PRD — they go stale fast and this document is meant to stay durable. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (a state machine, a schema, a type shape), inline it and note briefly that it came from a prototype — trim it to the decision-rich part, not a working demo.
 - This document is consumed by AI coding agents to generate implementation tasks — be exhaustive and precise.
 
@@ -53,7 +64,7 @@ Classify each slice **HITL** if at least one of these is true, **AFK** otherwise
 - it has an irreversible external side effect (sending real emails/SMS, calling a third-party API that charges money or can't be undone)
 - the PRD itself flags the underlying decision as an open question or a close call between two valid approaches
 
-Write one file per issue to `issues/<ID>-slug.md` (create the `issues/` directory if needed). Use IDs of the form `<PROJECT>-001`, `<PROJECT>-002`, etc. (derive `<PROJECT>` from the PRD's project/file name, uppercase, hyphenated). Each issue file **must** follow exactly this format:
+Write one file per issue to `docs/issues/<ID>-slug.md` (create the `docs/issues/` directory if needed). Use IDs of the form `<PROJECT>-001`, `<PROJECT>-002`, etc. (derive `<PROJECT>` from the PRD's project/file name, uppercase, hyphenated). Each issue file **must** follow exactly this format:
 
 ```
 ---
@@ -109,7 +120,7 @@ Once the issue files are written and approved, create matching GitLab work items
 1. **Parent issue** — one issue titled after the project/PRD, its description summarizing the PRD (link to the local `.prd.md` file, don't paste the whole thing) plus a checklist of the child issues (`- [ ] [<ID>] <title>`). Note in the description that implementation lands on `feature/<project-slug>` (created and pushed automatically after this session — you don't create the branch yourself).
 2. **Child issues**, one per slice, in dependency order (blockers first, so you can reference real issue numbers in later ones): title `[<ID>] <title>`, description = the issue file's body plus `Parent: #<parent-issue-number>`.
 
-Use a heredoc for multi-line `--description` values. If `glab` isn't configured or a call fails (no token, not a GitLab remote, network issue), tell the user plainly and ask whether to fix it and retry, or skip remote creation and continue — don't treat it as fatal, the local `issues/*.md` files are already the working copy either way.
+Use a heredoc for multi-line `--description` values. If `glab` isn't configured or a call fails (no token, not a GitLab remote, network issue), tell the user plainly and ask whether to fix it and retry, or skip remote creation and continue — don't treat it as fatal, the local `docs/issues/*.md` files are already the working copy either way.
 
 ## Out of scope
 

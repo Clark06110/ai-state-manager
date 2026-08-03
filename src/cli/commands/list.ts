@@ -26,8 +26,15 @@ export async function listCommand(options: { status?: string }): Promise<void> {
   output.line();
 
   for (const run of runs) {
-    output.kv(run.runId, `${run.workflowName}  ${run.status}  ${run.updatedAt}`);
+    const status = run.status === 'done' ? `${run.status} ✓` : run.status === 'failed' ? `${run.status} ✗` : run.status;
+    console.log(`  ${run.runId.padEnd(30)} ${run.workflowName.padEnd(15)} ${status.padEnd(10)} ${run.updatedAt}`);
   }
 
   output.line();
+
+  // Show shortcut for latest failed
+  const latestFailed = runs.find(r => r.status === 'failed');
+  if (latestFailed) {
+    output.info(`Latest failed: npx ai-sm resume ${latestFailed.runId}`);
+  }
 }

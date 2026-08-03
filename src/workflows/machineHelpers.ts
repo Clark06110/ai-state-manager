@@ -7,6 +7,6 @@ import { assign } from 'xstate';
 export function failOnError<TContext extends { error: string | null }>() {
   return {
     target: 'failed' as const,
-    actions: assign(({ event }: any) => ({ error: String(event.error) })) as any,
+    actions: assign(({ event }: any) => ({ error: String(event.error ?? event.message ?? 'Unknown error') })) as any,
   };
 }

@@ -26,6 +26,14 @@ export async function statusCommand(runId?: string): Promise<void> {
 
   if (snapshot) {
     const ctx = snapshot.context as WorkflowContext | undefined;
+
+    // Show error if run failed
+    if (meta?.status === 'failed' && ctx?.error) {
+      output.line();
+      output.error(ctx.error);
+      output.info('To resume or retry, run: npx ai-sm resume ' + entry.runId);
+    }
+
     const steps = Object.entries(ctx?.stepOutputs ?? {});
     if (steps.length > 0) {
       output.line();

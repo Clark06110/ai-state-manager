@@ -7,21 +7,42 @@
 const fs = require('fs');
 const path = require('path');
 
-const SKILL_NAMES = ['grill', 'to-prd-issues', 'tdd'];
+const SKILL_NAMES = ['grill', 'to-prd-issues', 'tdd', 'k8s-diagnose'];
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
+
+/**
+ * Copies `src` to `dest` unless `dest` already exists — never overwrites a possibly
+ * user-customized file. Idempotent per file (not per skill), so a skill that was already
+ * scaffolded still picks up newly added annex files (e.g. ADR-FORMAT.md, PATHS.md).
+ */
+function copyFileIfMissing(src, dest) {
+  if (fs.existsSync(dest)) return false;
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+  return true;
+}
 
 function copySkills(targetDir) {
   const templatesDir = path.join(PACKAGE_ROOT, 'templates', 'skills');
   const copied = [];
+
+  // Shared cross-skill reference (artifact locations) — copied once, alongside the skill dirs.
+  const pathsSrc = path.join(templatesDir, 'PATHS.md');
+  if (fs.existsSync(pathsSrc)) {
+    copyFileIfMissing(pathsSrc, path.join(targetDir, '.claude', 'skills', 'PATHS.md'));
+  }
+
   for (const name of SKILL_NAMES) {
-    const srcFile = path.join(templatesDir, name, 'SKILL.md');
-    if (!fs.existsSync(srcFile)) continue;
+    const srcDir = path.join(templatesDir, name);
+    if (!fs.existsSync(srcDir)) continue;
     const destDir = path.join(targetDir, '.claude', 'skills', name);
-    const destFile = path.join(destDir, 'SKILL.md');
-    if (fs.existsSync(destFile)) continue; // never overwrite a possibly user-customized skill
-    fs.mkdirSync(destDir, { recursive: true });
-    fs.copyFileSync(srcFile, destFile);
-    copied.push(name);
+    let copiedAny = false;
+    for (const file of fs.readdirSync(srcDir)) {
+      const srcFile = path.join(srcDir, file);
+      if (!fs.statSync(srcFile).isFile()) continue;
+      if (copyFileIfMissing(srcFile, path.join(destDir, file))) copiedAny = true;
+    }
+    if (copiedAny) copied.push(name);
   }
   return copied;
 }
